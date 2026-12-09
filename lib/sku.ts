@@ -1,6 +1,22 @@
 // SKU helpers ported from ebay_lister_v2_robust.py so web SKUs match the bin
 // codes you already use (e.g. bin "K75" → items K75-A, K75-B, …).
 
+export const STORE_SKU_PREFIX = "KVK";
+export const DEFAULT_NEXT_SKU_NUMBER = 69;
+
+// Builds running store SKUs like "KVK202669" with no separators:
+// KVK + current 4-digit year + running item number (continues across years).
+export function formatRunningSku(
+  sequenceNumber: number,
+  year: number = new Date().getFullYear(),
+  prefix: string = STORE_SKU_PREFIX,
+): string {
+  const cleanPrefix = sanitizeSku(prefix).replace(/-/g, "").toUpperCase() || STORE_SKU_PREFIX;
+  const safeNum = Math.max(1, Math.floor(Number(sequenceNumber) || DEFAULT_NEXT_SKU_NUMBER));
+  const safeYear = Math.floor(Number(year) || new Date().getFullYear());
+  return `${cleanPrefix}${safeYear}${safeNum}`;
+}
+
 export function sanitizeSku(value: string): string {
   let sku = String(value ?? "")
     .trim()
