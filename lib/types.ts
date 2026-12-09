@@ -4,6 +4,44 @@ import type { ShippingSelection } from "./validation";
 // Shape of a generated listing. Mirrors the JSON the model returns in the
 // Python script's analyze_photos(), plus the routed profile.
 
+export interface ItemDimensions {
+  height?: number | string;
+  width?: number | string;
+  depth?: number | string;
+  unit?: "in" | "cm";
+}
+
+export interface PackageDimensions {
+  length?: number | string;
+  width?: number | string;
+  height?: number | string;
+  unit?: "in" | "cm";
+  estimatedFromItem?: boolean;
+}
+
+export const ERA_QUICK_FILL_OPTIONS = [
+  "1800",
+  "1900–1990",
+  "2000s",
+  "Y2K",
+  "Vintage",
+  "Unknown",
+] as const;
+
+export type EraQuickFillOption = (typeof ERA_QUICK_FILL_OPTIONS)[number];
+
+export interface ParsedSourcerString {
+  raw: string;
+  sku?: string;
+  era?: string;
+  dimensions?: ItemDimensions;
+  style?: string;
+  condition?: string;
+  packageWeight?: string;
+  keywords?: string[];
+  unrecognizedSegments?: string[];
+}
+
 export interface ListingResult {
   title: string;
   category?: string;
@@ -18,6 +56,11 @@ export interface ListingResult {
   color?: string[] | string;
   size?: string;
   material?: string;
+  era?: string;
+  style?: string;
+  item_dimensions?: ItemDimensions;
+  package_weight?: string;
+  package_dimensions?: PackageDimensions;
   condition?: string;
   condition_notes?: string;
   measurements?: string;
@@ -101,9 +144,16 @@ export interface CompsSummary {
 export interface ItemGroup {
   cloudBatchId?: string;
   id: string;
-  sku: string; // bin reference, e.g. "K75-A"
+  sku: string; // e.g. "KVK202669"
   name: string;
   photoIds: string[];
+  sourcerPaste?: string;
+  era?: string;
+  style?: string;
+  itemDimensions?: ItemDimensions;
+  packageWeight?: string;
+  packageDimensions?: PackageDimensions;
+  keywords?: string[];
   listing?: ListingResult;
   status: ItemStatus;
   error?: string;
