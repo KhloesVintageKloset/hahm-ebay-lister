@@ -28,7 +28,11 @@ import {
 } from "@/lib/model-preferences";
 import { resizeImage } from "@/lib/resize";
 import { syncShoeSizeSpecifics } from "@/lib/ebay/shoe-size";
-import { buildSku } from "@/lib/sku";
+import {
+  DEFAULT_NEXT_SKU_NUMBER,
+  STORE_SKU_PREFIX,
+  formatRunningSku,
+} from "@/lib/sku";
 import { chunkImagesForUpload } from "@/lib/uploadBatches";
 import { EbayConnect } from "./EbayConnect";
 import { ModelSelector } from "./ModelSelector";
@@ -45,19 +49,12 @@ import type {
 } from "@/lib/types";
 
 type Step = "upload" | "review" | "listings";
-// Big batches are sorted in chunks of SORT_CHUNK photos per request — each
-// chunk's thumbnail payload stays under Vercel's 4.5 MB body limit — then
-// reviewed together; items crossing a chunk boundary may need manual merging.
 const MAX_PHOTOS = 1000;
 const SORT_CHUNK = 100;
 const WRITE_CONCURRENCY = 3;
-// eBay accepts at most 24 photos per listing. They ship to eBay in small
-// batches (lib/uploadBatches.ts) before publish, so no single request ever
-// nears Vercel's 4.5 MB body limit.
 const MAX_PUBLISH_PHOTOS = 24;
-// HTTP statuses worth waiting out and retrying: rate limits and transient
-// platform errors.
 const TRANSIENT_STATUSES = new Set([429, 502, 503, 504]);
+const RUNNING_SKU_STORAGE_KEY = "kvk_running_sku_next_number";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -67,11 +64,28 @@ function newId(): string {
     : `id-${Math.floor(performance.now() * 1000)}-${Math.random()}`;
 }
 
-// Parse a fetch response as JSON, but turn non-JSON error bodies (e.g. a 413
-// "Request Entity Too Large" plain-text page) into a friendly message instead
-// of a cryptic "Unexpected token" error. Callers pass a hint that fits their
-// step — "sort fewer photos" advice on a posting error sent sellers down the
-// wrong path.
+function readNextRunningSkuNumber(): number {
+  if (typeof window === "undefined") return DEFAULT_NEXT_SKU_NUMBER;
+  try {
+    const raw = window.localStorage.getItem(RUNNING_SKU_STORAGE_KEY);
+    const parsed = raw ? parseInt(raw, 10) : NaN;
+    if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+  } catch {
+    /* ignore storage errors */
+  }
+  return DEFAULT_NEXT_SKU_NUMBER;
+}
+
+function writeNextRunningSkuNumber(nextNum: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    const safe = Math.max(1, Math.floor(nextNum));
+    window.localStorage.setItem(RUNNING_SKU_STORAGE_KEY, String(safe));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 async function readJson(
   res: Response,
   tooLargeHint = "Try again with fewer or smaller photos.",
@@ -94,14 +108,15 @@ async function readJson(
 export default function Home() {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [binPrefix, setBinPrefix] = useState("");
+  const [nextSkuNumber, setNextSkuNumber] = useState<number>(() =>
+    readNextRunningSkuNumber(),
+  );
   const [step, setStep] = useState<Step>("upload");
   const [groups, setGroups] = useState<ItemGroup[]>([]);
   const [orphanIds, setOrphanIds] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const [sorting, setSorting] = useState(false);
   const [sortProgress, setSortProgress] = useState<string | null>(null);
-  // Where bin lettering starts — continues after SKUs already on eBay, so a
-  // second batch from bin K31 gets K31-N… instead of colliding with K31-A.
   const [skuStart, setSkuStart] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [ebayConnected, setEbayConnected] = useState(false);
@@ -120,6 +135,26 @@ export default function Home() {
       })
     | null
   >(null);
+
+  const updateNextSkuNumber = (val: number) => {
+    const safe = Math.max(1, Math.floor(Number.isFinite(val) ? val : DEFAULT_NEXT_SKU_NUMBER));
+    setNextSkuNumber(safe);
+    writeNextRunningSkuNumber(safe);
+  };
+
+  const claimRunningSkus = (count: number): { skus: string[]; consumed: number } => {
+    const startNum = readNextRunningSkuNumber();
+    const year = new Date().getFullYear();
+    const skus: string[] = [];
+    for (let i = 0; i < count; i++) {
+      skus.push(formatRunningSku(startNum + i, year, STORE_SKU_PREFIX));
+    }
+    const afterNum = startNum + count;
+    setNextSkuNumber(afterNum);
+    writeNextRunningSkuNumber(afterNum);
+    return { skus, consumed: count };
+  };
+
   async function startQueue(
     ids: string[],
     kind: "write" | "post",
@@ -202,7 +237,7 @@ export default function Home() {
       release();
     };
   }, []);
-  // Mark changed work unsaved before paint; older save completions cannot clear it.
+
   useLayoutEffect(() => {
     if (!restored || readOnly) return;
     let current = true;
@@ -243,13 +278,11 @@ export default function Home() {
     step,
   ]);
 
-  // Latest groups, readable inside async workers without stale closures.
   const groupsRef = useRef(groups);
   useEffect(() => {
     groupsRef.current = groups;
   }, [groups]);
 
-  // Keep eBay connection status in sync (also after the connect bar updates).
   useEffect(() => {
     const check = () =>
       fetch("/api/ebay/status", { cache: "no-store" })
@@ -323,27 +356,6 @@ export default function Home() {
     setSorting(true);
     setError(null);
     try {
-      // Continue bin lettering after any SKUs already on eBay for this bin.
-      let skuOffset = 0;
-      if (binPrefix.trim()) {
-        try {
-          const r = await apiPost("/api/ebay/next-sku", {
-            prefix: binPrefix.trim(),
-          });
-          const d = (await readJson(r)) as { ok?: boolean; nextIndex?: number };
-          if (
-            d.ok &&
-            Number.isInteger(d.nextIndex) &&
-            (d.nextIndex as number) > 0
-          ) {
-            skuOffset = d.nextIndex as number;
-          }
-        } catch {
-          /* not connected or lookup failed — start at A like before */
-        }
-      }
-
-      // Sort in chunks so each request's thumbnail payload stays small.
       type RawGroup = { name: string; photoIds: string[] };
       const chunkResults: RawGroup[][] = [];
       const orphanIdsAll: string[] = [];
@@ -355,7 +367,6 @@ export default function Home() {
           );
         }
         const res = await apiPost("/api/sort", {
-          // Use the small thumbnail for sorting to keep the payload small.
           images: chunk.map((p) => ({
             mediaType: p.mediaType,
             data: p.previewUrl.split(",")[1],
@@ -385,24 +396,23 @@ export default function Home() {
         );
       }
 
-      // Cross-chunk identity requires review; never join physical items from one thumbnail.
       const merged: RawGroup[] = chunkResults.flat();
       const assigned = new Set<string>();
       merged.forEach((g) => g.photoIds.forEach((id) => assigned.add(id)));
       orphanIdsAll.forEach((id) => assigned.add(id));
-      // Any photo the sorter never placed shouldn't vanish — surface it.
       const leftover = photos
         .filter((p) => !assigned.has(p.id))
         .map((p) => p.id);
 
+      const { skus, consumed } = claimRunningSkus(merged.length);
       const nextGroups: ItemGroup[] = merged.map((g, i) => ({
         id: newId(),
-        sku: `${buildSku(binPrefix, skuOffset + i).slice(0, 37)}-${newId().replace(/-/g, "").slice(0, 12)}`,
+        sku: skus[i],
         name: g.name,
         photoIds: g.photoIds,
         status: "idle",
       }));
-      setSkuStart(skuOffset);
+      setSkuStart((prev) => prev + consumed);
       setGroups(nextGroups);
       setOrphanIds([...orphanIdsAll, ...leftover]);
       setStep("review");
@@ -441,8 +451,6 @@ export default function Home() {
               ? g.photoIds
               : [...g.photoIds, photoId]
             : g.photoIds.filter((id) => id !== photoId);
-        // A gained/lost photo invalidates an already-written listing — reset
-        // it so "Write all listings" knows to redo this one (and only this one).
         const changed = nextIds.length !== g.photoIds.length;
         return {
           ...g,
@@ -467,9 +475,6 @@ export default function Home() {
     });
   };
 
-  // Reorder photos within a group. The array order is the eBay photo order
-  // (index 0 = cover/gallery image), so this is all that's needed — `writeGroup`
-  // and `postGroup` re-derive their image order from `photoIds` at call time.
   const reorderPhoto = (
     groupId: string,
     fromIndex: number,
@@ -509,22 +514,23 @@ export default function Home() {
       return prev.filter((g) => g.id !== groupId);
     });
 
-  const addGroup = () =>
+  const addGroup = () => {
+    const { skus } = claimRunningSkus(1);
     setGroups((prev) => [
       ...prev,
       {
         id: newId(),
-        sku: `${buildSku(binPrefix, skuStart + prev.length).slice(0, 37)}-${newId().replace(/-/g, "").slice(0, 12)}`,
+        sku: skus[0],
         name: `new-item-${prev.length + 1}`,
         photoIds: [],
         status: "idle",
       },
     ]);
+  };
 
   // ── Write listings ──────────────────────────────────────
   const writeGroup = useCallback(
     async (groupId: string) => {
-      // Snapshot this group's photos from the latest state (no stale closure).
       const group = groupsRef.current.find((g) => g.id === groupId);
       if (!group || group.cloudBatchId || inFlight.current.has(groupId)) return;
       inFlight.current.add(groupId);
@@ -567,7 +573,6 @@ export default function Home() {
               : g,
           ),
         );
-        // Resolve final category/schema before review, never during publication.
         let researchListing = data.listing;
         try {
           const pr = await apiPost("/api/ebay/prepare", {
@@ -605,8 +610,6 @@ export default function Home() {
             ),
           );
         }
-        // Market price check — advisory and best-effort, so it runs in the
-        // background and silently stays hidden if it can't answer.
         void (async () => {
           try {
             const res = await apiPost("/api/ebay/comps", {
@@ -659,10 +662,6 @@ export default function Home() {
   );
 
   const writeAll = async () => {
-    // Only write listings that don't exist yet. Re-running everything after a
-    // trip back to the review step re-billed the AI for unchanged listings
-    // (issue #30) — groups whose photos changed are reset to "idle" by
-    // movePhoto, so they (and only they) get rewritten here.
     const usable = groups
       .filter(
         (g) =>
@@ -695,8 +694,6 @@ export default function Home() {
                 ...patch,
                 ...(patch.size !== undefined
                   ? {
-                      // Shoe categories: US Shoe Size / Shoe Width follow the
-                      // edited size (EU/UK converted to US).
                       item_specifics: syncShoeSizeSpecifics(
                         {
                           ...g.listing,
@@ -760,9 +757,6 @@ export default function Home() {
             return { mediaType: p.mediaType, data: p.uploadData ?? p.data };
           }),
         );
-        // 1. Ship the photos to eBay first, in batches small enough that no
-        // single request can hit Vercel's 4.5 MB body limit — the old
-        // all-in-one publish request 413-failed on photo-heavy listings.
         const alreadyUploaded =
           group.uploadedPhotoIds?.join(",") === group.photoIds.join(",")
             ? group.imageUrls
@@ -827,7 +821,6 @@ export default function Home() {
           step: "listings",
           updatedAt: Date.now(),
         });
-        // 2. Publish with the eBay-hosted URLs (a few KB instead of megabytes).
         let data: {
           success: boolean;
           listingId?: string;
@@ -845,8 +838,6 @@ export default function Home() {
             review: group.preparation,
             expectedPhotoCount: group.photoIds.length,
           });
-          // Wait out rate limits / transient platform errors instead of dying
-          // mid-batch with "try again later".
           if (attempt < 2 && TRANSIENT_STATUSES.has(res.status)) {
             hadTransientRetry = true;
             await sleep(res.status === 429 ? 65_000 : 8_000);
@@ -855,8 +846,6 @@ export default function Home() {
           data = await readJson(res);
           break;
         }
-        // A retried publish that finds the SKU already live means the earlier
-        // attempt actually landed before the timeout — that's a success.
         if (
           data &&
           !data.success &&
@@ -914,6 +903,7 @@ export default function Home() {
     sorting ||
     Boolean(queue?.running) ||
     groups.some((g) => g.status === "writing" || g.postStatus === "posting");
+
   async function startNewBatch() {
     const unposted = groups.filter(
       (g) => g.listing && g.postStatus !== "posted",
@@ -948,6 +938,12 @@ export default function Home() {
   const usableGroups = useMemo(
     () => groups.filter((g) => g.photoIds.length > 0),
     [groups],
+  );
+
+  const previewSku = formatRunningSku(
+    nextSkuNumber,
+    new Date().getFullYear(),
+    STORE_SKU_PREFIX,
   );
 
   if (!restored) return <main className="wrap">Restoring saved work…</main>;
@@ -1008,8 +1004,36 @@ export default function Home() {
             </h2>
 
             <div className="field bin-field">
+              <label htmlFor="running-sku-next">
+                Next running SKU number{" "}
+                <span
+                  style={{
+                    fontWeight: 400,
+                    textTransform: "none",
+                    letterSpacing: 0,
+                  }}
+                >
+                  (next SKU: <strong>{previewSku}</strong>)
+                </span>
+              </label>
+              <input
+                id="running-sku-next"
+                type="number"
+                min="1"
+                step="1"
+                value={nextSkuNumber}
+                onChange={(e) => updateNextSkuNumber(Number(e.target.value))}
+              />
+              <span className="field-hint">
+                Automatically generates {STORE_SKU_PREFIX} + current 4-digit year +
+                running number (starting at {previewSku}), continuing across
+                years without resetting.
+              </span>
+            </div>
+
+            <div className="field bin-field">
               <label htmlFor="bin">
-                Bin / SKU code{" "}
+                Optional bin note{" "}
                 <span
                   style={{
                     fontWeight: 400,
@@ -1029,13 +1053,8 @@ export default function Home() {
                 autoCapitalize="characters"
               />
               <span className="field-hint">
-                Each item gets{" "}
-                {binPrefix
-                  ? `${binPrefix.trim()}-A, ${binPrefix.trim()}-B`
-                  : "A, B, C"}
-                … with a unique suffix to prevent collisions across devices. If
-                this bin already has listings on eBay, lettering continues where
-                it left off. You can edit any SKU after sorting.
+                For your reference only — items get {previewSku} and count up
+                automatically. You can still edit any SKU on a listing card.
               </span>
             </div>
 
@@ -1108,10 +1127,11 @@ export default function Home() {
                 }
                 onClick={() => {
                   const id = newId();
+                  const { skus } = claimRunningSkus(1);
                   setGroups([
                     {
                       id,
-                      sku: `${buildSku(binPrefix, 0).slice(0, 37)}-${id.replace(/-/g, "").slice(0, 12)}`,
+                      sku: skus[0],
                       name: "Single item",
                       photoIds: photos.map((p) => p.id),
                       status: "idle",
