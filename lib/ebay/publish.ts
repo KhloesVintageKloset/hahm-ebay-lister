@@ -10,6 +10,7 @@ import { boundedFetch } from "@/lib/network";
 import {
   EBAY_ACC_BASE,
   EBAY_CURRENCY,
+  EBAY_CONTENT_LANGUAGE,
   EBAY_INV_BASE,
   EBAY_MARKETPLACE_ID,
   EBAY_MEDIA_BASE,
@@ -944,8 +945,8 @@ export async function fetchAccountOptions(
   return {
     fulfillment: rows(results[0], "fulfillmentPolicies", "fulfillmentPolicyId"),
     payment: rows(results[1], "paymentPolicies", "paymentPolicyId"),
+    // HAHM 1.2: a "no returns except broken/defective" policy is valid too.
     returns: (results[2].json?.returnPolicies ?? [])
-      .filter((policy: any) => policy.returnsAccepted === true)
       .map((policy: any) => ({
         id: String(policy.returnPolicyId),
         name: String(policy.name || policy.returnPolicyId),
@@ -979,6 +980,9 @@ export interface PublishInput {
   // eBay-hosted photo URLs from /api/ebay/upload-photos. The preferred flow:
   // photos ship in small batches beforehand, so the publish body stays tiny.
   imageUrls?: string[];
+  // HAHM 1.2: prepare everything on eBay (inventory item + offer) but do NOT
+  // publish. The seller reviews it in HAHM and publishes with publishStagedOffer.
+  stageOnly?: boolean;
 }
 
 // Only accept photo URLs that eBay Picture Services itself minted — anything
@@ -1013,6 +1017,8 @@ export interface PublishResult {
   // retrieved, so the listing published with generic specifics). Surfaced in
   // the UI so degraded listings stop failing silently.
   warnings?: string[];
+  // HAHM 1.2: true when the listing was prepared on eBay but not published yet.
+  staged?: boolean;
 }
 
 // EBAY_STRICT_QUALITY=1 turns quality warnings into publish failures: better a
@@ -1024,7 +1030,7 @@ function strictQualityMode(): boolean {
   );
 }
 
-const CL = { "Content-Language": "en-US" };
+const CL = { "Content-Language": EBAY_CONTENT_LANGUAGE };
 
 // A published offer already exists for this SKU (e.g. the same bin code was
 // reused for a second batch). Publishing again would silently overwrite the
@@ -1141,7 +1147,7 @@ export async function publishListing(
     );
   if (!check(options.returns, shipping.returnPolicyId))
     throw new Error(
-      "Choose an existing eBay return policy that accepts returns. Reload policies and select it again.",
+      "Choose an existing eBay return policy. Reload policies and select it again.",
     );
   const condition = listing.ebay_condition || "";
   if (![...accepted].some((id) => CONDITION_ID_ENUM[id] === condition))
@@ -1303,6 +1309,46 @@ export async function publishListing(
     throw new Error(
       "eBay did not return an offer ID. Retry to reconcile the saved draft.",
     );
+  if (input.stageOnly) return { success: true, sku, offerId, staged: true };
+  return publishOffer(accessToken, sku, offerId);
+}
+
+// HAHM 1.2: publish an offer that was staged earlier (stageOnly) after the
+// seller has reviewed it. Looks the offer up by SKU so a stale ID can't publish
+// the wrong item.
+export async function publishStagedOffer(
+  accessToken: string,
+  rawSku: string,
+): Promise<PublishResult> {
+  const sku = skuSchema.parse(rawSku);
+  const live = await findPublishedOffer(accessToken, sku);
+  if (live) return { success: true, sku, alreadyListed: true, ...live };
+  const offers = await ebayRequest(
+    accessToken,
+    "GET",
+    EBAY_INV_BASE +
+      "/offer?sku=" +
+      encodeURIComponent(sku) +
+      "&marketplace_id=" +
+      EBAY_MARKETPLACE_ID,
+  );
+  const staged = (offers.json?.offers ?? []).find(
+    (o: any) => o.status !== "PUBLISHED" && o.format === "FIXED_PRICE",
+  );
+  if (!staged?.offerId)
+    return {
+      success: false,
+      sku,
+      error: "No prepared eBay listing was found for this SKU. Send it to eBay again first.",
+    };
+  return publishOffer(accessToken, sku, String(staged.offerId));
+}
+
+async function publishOffer(
+  accessToken: string,
+  sku: string,
+  offerId: string,
+): Promise<PublishResult> {
   let published: EbayResp;
   try {
     published = await ebayRequest(

@@ -382,13 +382,21 @@ it("excludes near-identical models and includes known shipping in the comp media
   expect(r.sources?.[0].id).toBe("r5");
 });
 
-it("blocks a no-returns policy before any eBay listing writes", async () => {
+// HAHM 1.2: a "no returns (broken/defective only)" policy is a valid choice.
+it("allows a no-returns policy", async () => {
   const api = fakeEbay({ returnsAccepted: false });
   vi.stubGlobal("fetch", api.fetch);
-  await expect(publishListing("token", input())).rejects.toThrow(
-    "accepts returns",
-  );
-  expect(api.writes).toEqual([]);
+  await publishListing("token", input());
+  expect(api.writes.some((w) => w.url.includes("/inventory_item/"))).toBe(true);
+});
+
+it("stages an offer without publishing when stageOnly is set", async () => {
+  const api = fakeEbay();
+  vi.stubGlobal("fetch", api.fetch);
+  const r = await publishListing("token", { ...input(), stageOnly: true });
+  expect(r.success).toBe(true);
+  expect(r.staged).toBe(true);
+  expect(api.writes.some((w) => w.url.endsWith("/publish"))).toBe(false);
 });
 
 it("publishes without invented package data when optional measurements are blank", async () => {
