@@ -22,9 +22,14 @@ export const EBAY_META_BASE = "https://api.ebay.com/sell/metadata/v1";
 export const EBAY_TAX_BASE = "https://api.ebay.com/commerce/taxonomy/v1";
 // Media API (photo uploads). Replaces the retired Trading API UploadSiteHostedPictures.
 export const EBAY_MEDIA_BASE = "https://apim.ebay.com/commerce/media/v1_beta";
-export const EBAY_MARKETPLACE_ID = process.env.EBAY_MARKETPLACE_ID || "EBAY_US";
-export const EBAY_CATEGORY_TREE_ID = process.env.EBAY_CATEGORY_TREE_ID || "0";
-export const EBAY_CURRENCY = process.env.EBAY_CURRENCY || "USD";
+// HAHM 1.2: Khloe's Vintage Kloset sells on eBay Canada, so Canada is the default.
+export const EBAY_MARKETPLACE_ID = process.env.EBAY_MARKETPLACE_ID || "EBAY_CA";
+export const EBAY_CATEGORY_TREE_ID = process.env.EBAY_CATEGORY_TREE_ID || "2";
+export const EBAY_CURRENCY = process.env.EBAY_CURRENCY || "CAD";
+export const EBAY_CONTENT_LANGUAGE =
+  process.env.EBAY_CONTENT_LANGUAGE ||
+  ({ EBAY_CA: "en-CA", EBAY_GB: "en-GB", EBAY_AU: "en-AU" } as Record<string, string>)[EBAY_MARKETPLACE_ID] ||
+  "en-US";
 
 export const EBAY_SCOPES = [
   "https://api.ebay.com/oauth/api_scope",
