@@ -966,6 +966,35 @@ export async function fetchAccountOptions(
   };
 }
 
+// HAHM 1.8: a seller who has only listed on eBay's own site has no inventory
+// location, and eBay refuses app listings without one.
+export const SHIP_FROM_KEY = "KVK-SHIPS-FROM";
+export async function createShipFromLocation(
+  accessToken: string,
+  postalCode: string,
+): Promise<void> {
+  const r = await ebayRequest(
+    accessToken,
+    "POST",
+    EBAY_INV_BASE + "/location/" + SHIP_FROM_KEY,
+    {
+      body: {
+        name: "Khloe's Vintage Kloset",
+        location: { address: { postalCode, country: "CA" } },
+        locationTypes: ["WAREHOUSE"],
+        merchantLocationStatus: "ENABLED",
+      },
+      extraHeaders: { "Content-Language": EBAY_CONTENT_LANGUAGE },
+    },
+  );
+  if (!r.ok) {
+    const e = r.json?.errors?.[0];
+    throw new Error(
+      `eBay didn't save the location${e?.errorId ? ` (error ${e.errorId})` : ""}: ${e?.longMessage || e?.message || `HTTP ${r.status}`}`,
+    );
+  }
+}
+
 // ── The full publish flow for one item ───────────────────────────────────────
 
 export interface PublishInput {

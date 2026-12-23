@@ -55,6 +55,7 @@ export default function DeliverPage() {
   const [ebayMsg, setEbayMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [ebayBusy, setEbayBusy] = useState(false);
   const [staged, setStaged] = useState(false);
+  const [postal, setPostal] = useState("");
 
   // Etsy state
   const [etsyStatus, setEtsyStatus] = useState<{ configured: boolean; connected: boolean } | null>(null);
@@ -118,6 +119,14 @@ export default function DeliverPage() {
       returnPolicyId: pick(j.options.returns, /.*/),
       locationKey: pick(j.options.locations, /.*/),
     });
+  };
+
+  const saveShipFrom = async () => {
+    setEbayBusy(true); setEbayMsg(null);
+    const j = await post("/api/ebay/location", { postalCode: postal });
+    if (j.ok) { setPostal(""); await loadEbayOptions(); setEbayMsg({ ok: true, text: "Saved. eBay now knows where you ship from." }); }
+    else setEbayMsg({ ok: false, text: j.error || "eBay didn't save the location." });
+    setEbayBusy(false);
   };
 
   const prepareEbay = async () => {
@@ -260,7 +269,7 @@ export default function DeliverPage() {
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: 16, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ marginBottom: 4 }}>HAHM 1.7: Send to eBay and Etsy</h1>
+      <h1 style={{ marginBottom: 4 }}>HAHM 1.8: Send to eBay and Etsy</h1>
       <p style={{ marginTop: 0, color: "#555" }}>For Khloe&apos;s Vintage Kloset. Your Lister writes the listings; HAHM just delivers them. No AI, no cost. Nothing goes live until you say so.</p>
 
       <section style={box}>
@@ -315,6 +324,13 @@ export default function DeliverPage() {
                   </select>
                 </label>
               ))}
+              {ebayOpts.locations.length === 0 && (
+                <div style={warn}>
+                  <p style={{ marginTop: 0 }}><b>One-time setup:</b> eBay doesn&apos;t know where you ship from yet. Type your postal code, then save it. You only do this once.</p>
+                  <label style={lab}>Your postal code<input style={inp} value={postal} onChange={(e) => setPostal(e.target.value)} placeholder="A1A 1A1" autoComplete="postal-code" /></label>
+                  <button style={{ ...btn, marginTop: 8 }} onClick={saveShipFrom} disabled={ebayBusy || !postal.trim()}>Save where I ship from</button>
+                </div>
+              )}
             </div>
           )}
           <label style={lab}>Title ({listing.title.length}/80)<input style={inp} maxLength={80} value={listing.title} onChange={(e) => setListing({ ...listing, title: e.target.value })} /></label>
@@ -343,7 +359,7 @@ export default function DeliverPage() {
               ))}
               {missingAspects.length > 0 && <div style={warn}>Still missing: {missingAspects.map((a) => a.name).join(", ")}</div>}
               <div style={{ marginTop: 12 }}>
-                <button style={btn} onClick={stageEbay} disabled={ebayBusy || !ebayOpts}>Send to eBay (not live)</button>
+                <button style={btn} onClick={stageEbay} disabled={ebayBusy || !ebayOpts || !ebaySel.locationKey}>Send to eBay (not live)</button>
                 {staged && <button style={{ ...btn, background: "#b3261e" }} onClick={publishEbay} disabled={ebayBusy}>Publish on eBay now</button>}
               </div>
             </>
