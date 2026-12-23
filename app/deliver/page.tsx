@@ -226,13 +226,33 @@ export default function DeliverPage() {
       const u = await post("/api/etsy/image", { listingId: j.listingId, rank: i + 1, mediaType: photos[i].mediaType, data: photos[i].data });
       if (!u.ok) { setEtsyBusy(false); return setEtsyMsg({ ok: false, text: `Draft made, but photo ${i + 1} didn't upload: ${u.error}`, url: j.url }); }
     }
+    setEtsyMsg({ ok: true, text: "Filling in the SKU, sizes and materials..." });
+    const i = pkg.itemIn || {};
+    const d = await post("/api/etsy/details", {
+      listingId: j.listingId,
+      sku: pkg.sku,
+      price: num(t.price),
+      readinessStateId: etsySel.readinessStateId,
+      taxonomyId: etsySel.taxonomyId,
+      heightIn: num(i.h) ?? undefined,
+      widthIn: num(i.w) ?? undefined,
+      depthIn: num(i.d) ?? undefined,
+      materials: String(t.materials || "").split(",").map((s) => s.trim()).filter(Boolean),
+      attributes: t.attributes,
+    });
     setEtsyBusy(false);
-    setEtsyMsg({ ok: true, text: "Etsy draft created! It is NOT live. Open it in Etsy to review and publish.", url: j.url });
+    const notes = d.ok ? (d.problems as string[]) : [d.error || "The SKU and attributes didn't save."];
+    const filled = d.ok && d.filled.length ? ` Filled in: ${d.filled.join(", ")}.` : "";
+    setEtsyMsg({
+      ok: notes.length === 0,
+      text: `Etsy draft created! It is NOT live.${filled}${notes.length ? ` Please add these in Etsy yourself: ${notes.join("; ")}.` : ""} Open it in Etsy to review and publish.`,
+      url: j.url,
+    });
   };
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: 16, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ marginBottom: 4 }}>HAHM 1.4: Send to eBay and Etsy</h1>
+      <h1 style={{ marginBottom: 4 }}>HAHM 1.5: Send to eBay and Etsy</h1>
       <p style={{ marginTop: 0, color: "#555" }}>For Khloe&apos;s Vintage Kloset. Your Lister writes the listings; HAHM just delivers them. No AI, no cost. Nothing goes live until you say so.</p>
 
       <section style={box}>

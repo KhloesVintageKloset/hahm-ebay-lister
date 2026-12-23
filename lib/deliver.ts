@@ -33,6 +33,8 @@ export interface DeliveryPackage {
     whenMade?: string;
     tags?: string[];
     materials?: string;
+    // Etsy attribute boxes by name, e.g. { "Primary color": "Green" }.
+    attributes?: Record<string, string | string[]>;
     price?: number | string;
     description?: string;
   };
