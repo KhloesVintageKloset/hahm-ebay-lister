@@ -57,8 +57,8 @@ export default function DeliverPage() {
 
   // Etsy state
   const [etsyStatus, setEtsyStatus] = useState<{ configured: boolean; connected: boolean } | null>(null);
-  const [etsyOpts, setEtsyOpts] = useState<{ shipping: Opt[]; returns: Opt[]; taxonomy: Tax[] } | null>(null);
-  const [etsySel, setEtsySel] = useState({ shippingProfileId: "", returnPolicyId: "", taxonomyId: 0 });
+  const [etsyOpts, setEtsyOpts] = useState<{ shipping: Opt[]; returns: Opt[]; processing: Opt[]; taxonomy: Tax[] } | null>(null);
+  const [etsySel, setEtsySel] = useState({ shippingProfileId: "", returnPolicyId: "", readinessStateId: "", taxonomyId: 0 });
   const [taxSearch, setTaxSearch] = useState("");
   const [etsyMsg, setEtsyMsg] = useState<{ ok: boolean; text: string; url?: string } | null>(null);
   const [etsyBusy, setEtsyBusy] = useState(false);
@@ -191,7 +191,7 @@ export default function DeliverPage() {
       const s = words.reduce((a, w) => a + (n.path.toLowerCase().includes(w) ? (n.name.toLowerCase().includes(w) ? 3 : 1) : 0), 0);
       if (s > best) { best = s; guess = n; }
     }
-    setEtsySel({ shippingProfileId: j.shipping[0]?.id || "", returnPolicyId: j.returns[0]?.id || "", taxonomyId: guess?.id || 0 });
+    setEtsySel({ shippingProfileId: j.shipping[0]?.id || "", returnPolicyId: j.returns[0]?.id || "", readinessStateId: j.processing[0]?.id || "", taxonomyId: guess?.id || 0 });
     if (guess) setTaxSearch(guess.path);
   };
 
@@ -204,6 +204,7 @@ export default function DeliverPage() {
   const draftEtsy = async () => {
     if (!pkg?.etsy) return;
     const t = pkg.etsy;
+    if (!etsySel.readinessStateId) return setEtsyMsg({ ok: false, text: "Your Etsy shop has no processing profile yet. Add one in Etsy Shop Manager under Settings, then tap Load my Etsy settings again." });
     if (!etsySel.taxonomyId) return setEtsyMsg({ ok: false, text: "Pick an Etsy category first." });
     setEtsyBusy(true); setEtsyMsg({ ok: true, text: "Creating the Etsy draft..." });
     const j = await post("/api/etsy/draft", {
@@ -214,6 +215,7 @@ export default function DeliverPage() {
       taxonomyId: etsySel.taxonomyId,
       shippingProfileId: etsySel.shippingProfileId,
       returnPolicyId: etsySel.returnPolicyId,
+      readinessStateId: etsySel.readinessStateId,
       tags: t.tags,
       materials: String(t.materials || "").split(",").map((s) => s.trim()).filter(Boolean),
       ...etsySizeFrom(pkg),
@@ -230,7 +232,7 @@ export default function DeliverPage() {
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: 16, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ marginBottom: 4 }}>HAHM 1.3: Send to eBay and Etsy</h1>
+      <h1 style={{ marginBottom: 4 }}>HAHM 1.4: Send to eBay and Etsy</h1>
       <p style={{ marginTop: 0, color: "#555" }}>For Khloe&apos;s Vintage Kloset. Your Lister writes the listings; HAHM just delivers them. No AI, no cost. Nothing goes live until you say so.</p>
 
       <section style={box}>
@@ -340,6 +342,12 @@ export default function DeliverPage() {
                   <label style={lab}>Return policy
                     <select style={inp} value={etsySel.returnPolicyId} onChange={(e) => setEtsySel((s) => ({ ...s, returnPolicyId: e.target.value }))}>
                       {etsyOpts.returns.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                    </select>
+                  </label>
+                  <label style={lab}>Processing time
+                    <select style={inp} value={etsySel.readinessStateId} onChange={(e) => setEtsySel((s) => ({ ...s, readinessStateId: e.target.value }))}>
+                      {etsyOpts.processing.length === 0 && <option value="">None found in your Etsy shop</option>}
+                      {etsyOpts.processing.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                     </select>
                   </label>
                   <label style={lab}>Etsy category (type to search)

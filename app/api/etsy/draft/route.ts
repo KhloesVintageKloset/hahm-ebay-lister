@@ -22,6 +22,8 @@ const bodySchema = z.object({
   taxonomyId: z.number().int().positive(),
   shippingProfileId: z.string().min(1),
   returnPolicyId: z.string().min(1),
+  // Etsy requires a processing profile on every physical listing.
+  readinessStateId: z.string().regex(/^[1-9]\d*$/, "Pick a processing time first."),
   tags: z.array(z.string()).optional(),
   materials: z.array(z.string()).optional(),
   weightKg: z.number().positive().optional(),
@@ -52,6 +54,7 @@ export async function POST(req: NextRequest) {
         type: "physical",
         shipping_profile_id: Number(b.shippingProfileId),
         return_policy_id: Number(b.returnPolicyId),
+        readiness_state_id: Number(b.readinessStateId),
         tags: cleanTags(b.tags),
         materials: (b.materials || []).map((m) => m.trim()).filter(Boolean).slice(0, 13),
       };

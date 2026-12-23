@@ -267,3 +267,16 @@ export function guessTaxonomy(nodes: TaxonomyNode[], hint: string): TaxonomyNode
   }
   return best;
 }
+
+// HAHM 1.4: the shop's processing profiles, "ready to ship" ones first because
+// every item is already on hand.
+export function processingOptions(rows: any): { id: string; name: string }[] {
+  const ready = (p: any) => (p?.readiness_state === "ready_to_ship" ? 0 : 1);
+  return (Array.isArray(rows) ? rows : [])
+    .filter((p: any) => p?.readiness_state_id)
+    .sort((x: any, y: any) => ready(x) - ready(y))
+    .map((p: any) => {
+      const days = p.processing_days_display_label || `${p.min_processing_days} - ${p.max_processing_days} days`;
+      return { id: String(p.readiness_state_id), name: `${ready(p) === 0 ? "Ready to ship" : "Made to order"} (${days})` };
+    });
+}

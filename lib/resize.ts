@@ -53,6 +53,9 @@ function drawToJpeg(
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Could not process image.");
+  // JPEG has no transparency: without this, cut-out PNGs get a black background.
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
   ctx.drawImage(src, 0, 0, width, height);
   return canvas.toDataURL("image/jpeg", quality);
 }
