@@ -11,6 +11,7 @@ import { resizeImage } from "@/lib/resize";
 import { chunkImagesForUpload } from "@/lib/uploadBatches";
 import {
   ebayListingFrom,
+  copyRows,
   ebayShippingFrom,
   etsySizeFrom,
   missingFields,
@@ -62,6 +63,7 @@ export default function DeliverPage() {
   const [taxSearch, setTaxSearch] = useState("");
   const [etsyMsg, setEtsyMsg] = useState<{ ok: boolean; text: string; url?: string } | null>(null);
   const [etsyBusy, setEtsyBusy] = useState(false);
+  const [copied, setCopied] = useState("");
 
   useEffect(() => {
     fetch("/api/etsy/status", { cache: "no-store" }).then((r) => r.json()).then(setEtsyStatus).catch(() => setEtsyStatus({ configured: false, connected: false }));
@@ -79,7 +81,7 @@ export default function DeliverPage() {
   const missing = useMemo(() => (pkg ? missingFields(pkg) : null), [pkg]);
 
   const load = () => {
-    setErr(""); setPrep(null); setStaged(false); setEbayMsg(null); setEtsyMsg(null);
+    setErr(""); setPrep(null); setStaged(false); setEbayMsg(null); setEtsyMsg(null); setCopied("");
     try {
       const p = parsePackage(pasted);
       setPkg(p);
@@ -252,7 +254,7 @@ export default function DeliverPage() {
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: 16, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ marginBottom: 4 }}>HAHM 1.5: Send to eBay and Etsy</h1>
+      <h1 style={{ marginBottom: 4 }}>HAHM 1.6: Send to eBay and Etsy</h1>
       <p style={{ marginTop: 0, color: "#555" }}>For Khloe&apos;s Vintage Kloset. Your Lister writes the listings; HAHM just delivers them. No AI, no cost. Nothing goes live until you say so.</p>
 
       <section style={box}>
@@ -383,6 +385,33 @@ export default function DeliverPage() {
             </>
           )}
           {etsyMsg && <div style={etsyMsg.ok ? okc : warn}>{etsyMsg.text} {etsyMsg.url && <a href={etsyMsg.url} target="_blank" rel="noreferrer">Open the draft in Etsy</a>}</div>}
+          {etsyStatus?.connected && (
+            <div style={{ ...warn, marginTop: 12 }}>
+              <h3 style={{ marginTop: 0 }}>Copy these into Etsy</h3>
+              <p>In the draft, turn on <b>Domestic and global pricing</b>, then copy each price into its box. The last three are for customs, or for Etsy&apos;s tariff tool if you use it.</p>
+              {copyRows(pkg).map((r) => (
+                <div key={r.label} style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 12, margin: "8px 0" }}>
+                  <span style={{ minWidth: 150 }}>{r.label}</span>
+                  {r.copy ? (
+                    <>
+                      <b style={{ minWidth: 120 }}>{r.show}</b>
+                      <button
+                        style={btn2}
+                        aria-label={`Copy ${r.label}`}
+                        onClick={async () => {
+                          try { await navigator.clipboard.writeText(r.copy); setCopied(r.label); } catch { setCopied(""); }
+                        }}
+                      >
+                        {copied === r.label ? "Copied" : "Copy"}
+                      </button>
+                    </>
+                  ) : (
+                    <span>Not in your sheet yet. Ask Claude to fill it in.</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
     </main>

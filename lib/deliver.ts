@@ -17,6 +17,10 @@ export interface DeliveryPackage {
   packageWeightKg?: number | null;
   itemIn?: { h?: number | null; w?: number | null; d?: number | null };
   boxCm?: number[] | null;
+  // From the inventory sheet: HS Code, Country of Origin and the Duty estimate.
+  hsCode?: string;
+  originCountry?: string;
+  dutyEstimate?: number | string;
   ebay?: {
     title?: string;
     category?: string;
@@ -35,6 +39,8 @@ export interface DeliveryPackage {
     materials?: string;
     // Etsy attribute boxes by name, e.g. { "Primary color": "Green" }.
     attributes?: Record<string, string | string[]>;
+    // What US buyers pay, with the seller's US duty and fees built in.
+    usPrice?: number | string;
     price?: number | string;
     description?: string;
   };
@@ -56,6 +62,36 @@ export const num = (v: unknown): number | null => {
   const n = parseFloat(String(v ?? "").replace(/[^0-9.]/g, ""));
   return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
 };
+
+// HAHM 1.6: the three prices to type into Etsy's Domestic and global pricing.
+// Etsy's API takes only one price, so the seller pastes these in by hand.
+export function etsyPrices(p: DeliveryPackage): { label: string; price: number | null }[] {
+  const base = num(p.etsy?.price);
+  return [
+    { label: "Canada", price: base },
+    { label: "United States", price: num(p.etsy?.usPrice) },
+    { label: "Everywhere else", price: base },
+  ];
+}
+
+// "7013.99.90.90" or "7013999090" -> "7013.99.9090", the way Zonos writes it.
+export function hsCodeText(code: string | undefined): string {
+  const raw = String(code || "").trim();
+  const d = raw.replace(/\D/g, "");
+  return d.length === 10 ? `${d.slice(0, 4)}.${d.slice(4, 6)}.${d.slice(6)}` : raw;
+}
+
+// Everything the seller copies out by hand after the draft is made.
+export function copyRows(p: DeliveryPackage): { label: string; show: string; copy: string }[] {
+  const money = (v: unknown) => { const n = num(v); return n ? { show: `$${n.toFixed(2)}`, copy: n.toFixed(2) } : { show: "", copy: "" }; };
+  const text = (v: string) => ({ show: v, copy: v });
+  return [
+    ...etsyPrices(p).map((r) => ({ label: r.label, ...money(r.price) })),
+    { label: "US duty and fees", ...money(p.dutyEstimate) },
+    { label: "HS code", ...text(hsCodeText(p.hsCode)) },
+    { label: "Country of origin", ...text(String(p.originCountry || "").trim()) },
+  ];
+}
 
 // "Brand: Ty\nMaterial: Plush" → { Brand: "Ty", Material: "Plush" }
 export function parseSpecifics(text: string | undefined): Record<string, string> {
