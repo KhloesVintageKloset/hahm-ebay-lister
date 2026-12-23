@@ -982,7 +982,7 @@ export default function Home() {
           </p>
           <p>
             <a href="/deliver">
-              <b>HAHM 1.6: send a Lister listing to eBay and Etsy (no AI, no cost) →</b>
+              <b>HAHM 1.7: send a Lister listing to eBay and Etsy (no AI, no cost) →</b>
             </a>
           </p>
         </div>

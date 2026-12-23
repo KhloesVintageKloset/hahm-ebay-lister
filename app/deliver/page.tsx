@@ -73,8 +73,12 @@ export default function DeliverPage() {
     else if (e) setEtsyMsg({ ok: false, text: q.get("msg") || "Etsy connection didn't finish." });
     if (e) window.history.replaceState({}, "", "/deliver");
     try {
-      const saved = window.localStorage.getItem("hahm:lastPackage");
-      if (saved) setPasted(saved);
+      // The box opens empty. A listing is only brought back after the trip to
+      // Etsy's sign-in page, once.
+      window.localStorage.removeItem("hahm:lastPackage");
+      const saved = window.sessionStorage.getItem("hahm:duringConnect");
+      window.sessionStorage.removeItem("hahm:duringConnect");
+      if (e && saved) setPasted(saved);
     } catch { /* private mode */ }
   }, []);
 
@@ -86,7 +90,6 @@ export default function DeliverPage() {
       const p = parsePackage(pasted);
       setPkg(p);
       setListing(ebayListingFrom(p));
-      try { window.localStorage.setItem("hahm:lastPackage", pasted); } catch { /* ignore */ }
     } catch (e) {
       setErr((e as Error).message); setPkg(null);
     }
@@ -176,7 +179,10 @@ export default function DeliverPage() {
   // ── Etsy ──
   const connectEtsy = async () => {
     const j = await post("/api/etsy/connect", {});
-    if (j.ok && j.url) window.location.href = j.url;
+    if (j.ok && j.url) {
+      try { window.sessionStorage.setItem("hahm:duringConnect", pasted); } catch { /* ignore */ }
+      window.location.href = j.url;
+    }
     else setEtsyMsg({ ok: false, text: j.error || "Couldn't start the Etsy sign-in." });
   };
 
@@ -254,7 +260,7 @@ export default function DeliverPage() {
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: 16, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ marginBottom: 4 }}>HAHM 1.6: Send to eBay and Etsy</h1>
+      <h1 style={{ marginBottom: 4 }}>HAHM 1.7: Send to eBay and Etsy</h1>
       <p style={{ marginTop: 0, color: "#555" }}>For Khloe&apos;s Vintage Kloset. Your Lister writes the listings; HAHM just delivers them. No AI, no cost. Nothing goes live until you say so.</p>
 
       <section style={box}>
