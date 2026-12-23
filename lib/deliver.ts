@@ -63,6 +63,12 @@ export const num = (v: unknown): number | null => {
   return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
 };
 
+// "t2x1a1" -> "T2X 1A1"; anything that isn't a Canadian postal code -> null.
+export function canadianPostalCode(v: unknown): string | null {
+  const m = String(v ?? "").toUpperCase().replace(/[\s-]/g, "").match(/^([A-Z]\d[A-Z])(\d[A-Z]\d)$/);
+  return m ? `${m[1]} ${m[2]}` : null;
+}
+
 // HAHM 1.6: the three prices to type into Etsy's Domestic and global pricing.
 // Etsy's API takes only one price, so the seller pastes these in by hand.
 export function etsyPrices(p: DeliveryPackage): { label: string; price: number | null }[] {
