@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiPost } from "@/lib/api-client";
 import { EbayConnect } from "../EbayConnect";
+import { MultiSpecific } from "./MultiSpecific";
 import { resizeImage } from "@/lib/resize";
 import { chunkImagesForUpload } from "@/lib/uploadBatches";
 import {
@@ -16,7 +17,11 @@ import {
   etsySizeFrom,
   missingFields,
   num,
+  PACKAGE_TYPES,
+  packageTypeOf,
+  packagingGaps,
   parsePackage,
+  blankSpecifics,
   specificRows,
   specificsForClaude,
   useCategoryNames as categoryNames,
@@ -27,7 +32,7 @@ import type { ListingResult } from "@/lib/types";
 interface Opt { id: string; name: string }
 interface Tax { id: number; name: string; path: string }
 interface Photo { mediaType: string; data: string; preview: string }
-interface AspectRow { name: string; required: boolean; usage?: string; mode: string; values: string[] }
+interface AspectRow { name: string; required: boolean; usage?: string; cardinality?: string; mode: string; values: string[] }
 
 const box: React.CSSProperties = { border: "1px solid #ddd", borderRadius: 12, padding: 16, margin: "16px 0", background: "#fff" };
 const btn: React.CSSProperties = { padding: "10px 16px", borderRadius: 10, border: 0, background: "#1d6b5f", color: "#fff", fontWeight: 700, cursor: "pointer", marginRight: 8 };
@@ -58,6 +63,7 @@ export default function DeliverPage() {
   const [ebayMsg, setEbayMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [ebayBusy, setEbayBusy] = useState(false);
   const [staged, setStaged] = useState(false);
+  const [blanksOk, setBlanksOk] = useState(false);
   const [postal, setPostal] = useState("");
 
   // Etsy state
@@ -86,10 +92,11 @@ export default function DeliverPage() {
     } catch { /* private mode */ }
   }, []);
 
+  const gaps = useMemo(() => (pkg ? packagingGaps(pkg) : []), [pkg]);
   const missing = useMemo(() => (pkg ? missingFields(pkg) : null), [pkg]);
 
   const load = () => {
-    setErr(""); setPrep(null); setStaged(false); setEbayMsg(null); setEtsyMsg(null); setCopied("");
+    setErr(""); setPrep(null); setStaged(false); setBlanksOk(false); setEbayMsg(null); setEtsyMsg(null); setCopied("");
     try {
       const p = parsePackage(pasted);
       setPkg(p);
@@ -139,14 +146,16 @@ export default function DeliverPage() {
     setEbayBusy(false);
     if (!j.ok) return setEbayMsg({ ok: false, text: j.error || "eBay couldn't prepare this listing." });
     setListing({ ...j.listing, item_specifics: categoryNames(j.preparation.aspects, j.listing.item_specifics) });
-    setPrep(j.preparation);
-    setEbayMsg(j.preparation.issues?.length ? { ok: false, text: "Fill in the missing item specifics below, then send it." } : { ok: true, text: `Category: ${j.preparation.categoryName}. Everything eBay requires is filled in.` });
+    setPrep(j.preparation); setBlanksOk(false);
+    setEbayMsg(j.preparation.issues?.length ? { ok: false, text: "Fill in the missing item specifics below, then send it." } : { ok: true, text: `Category: ${j.preparation.categoryName}. Everything eBay requires is filled in. Now check the blank ones below.` });
   };
 
   const setSpecific = (name: string, value: string) =>
     setListing((l) => (l ? { ...l, item_specifics: { ...(l.item_specifics || {}), [name]: value } } : l));
 
   const rows = useMemo(() => (prep && listing ? specificRows(prep.aspects as AspectRow[], listing.item_specifics) : []), [prep, listing]);
+
+  const blanks = useMemo(() => blankSpecifics(rows), [rows]);
 
   const missingAspects: AspectRow[] = useMemo(() => {
     if (!prep || !listing) return [];
@@ -274,7 +283,7 @@ export default function DeliverPage() {
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: 16, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ marginBottom: 4 }}>HAHM 1.9: Send to eBay and Etsy</h1>
+      <h1 style={{ marginBottom: 4 }}>HAHM 2.0: Send to eBay and Etsy</h1>
       <p style={{ marginTop: 0, color: "#555" }}>For Khloe&apos;s Vintage Kloset. Your Lister writes the listings; HAHM just delivers them. No AI, no cost. Nothing goes live until you say so.</p>
 
       <section style={box}>
@@ -309,6 +318,27 @@ export default function DeliverPage() {
               </div>
             ))}
           </div>
+        </section>
+      )}
+
+      {pkg && (
+        <section style={box}>
+          <h2>Packaging</h2>
+          <label style={lab}>How will it be mailed?
+            <select style={inp} value={packageTypeOf(pkg)} onChange={(e) => setPkg({ ...pkg, packageType: e.target.value })}>
+              <option value="">Choose...</option>
+              {PACKAGE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </label>
+          <label style={lab}>Packed weight (kg)<input style={inp} type="number" min="0" step="0.05" value={pkg.packageWeightKg ?? ""} onChange={(e) => setPkg({ ...pkg, packageWeightKg: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+          <div style={{ display: "flex", gap: 8 }}>
+            {["Length", "Width", "Height"].map((name, i) => (
+              <label key={name} style={{ ...lab, flex: 1 }}>{name} (cm)
+                <input style={inp} type="number" min="0" value={pkg.boxCm?.[i] || ""} onChange={(e) => { const b = [0, 1, 2].map((j) => pkg.boxCm?.[j] || 0); b[i] = Number(e.target.value); setPkg({ ...pkg, boxCm: b }); }} />
+              </label>
+            ))}
+          </div>
+          {gaps.length > 0 ? <div style={warn}><b>Nothing can be sent yet.</b> Still needed: {gaps.join(", ")}.</div> : <div style={okc}>Packaging is all set.</div>}
         </section>
       )}
 
@@ -364,7 +394,9 @@ export default function DeliverPage() {
               {rows.map((r, i) => (
                 <div key={r.name}>
                   {r.group !== rows[i - 1]?.group && <h4 style={{ margin: "18px 0 0" }}>{r.group === "Extra" ? "Extra (not on eBay's list for this category)" : r.group}</h4>}
-                  <label style={lab}>{r.name}
+                  {r.multi ? (
+                    <MultiSpecific row={r} id={`spec-${i}`} style={inp} onChange={(v) => setSpecific(r.name, v)} />
+                  ) : <label style={lab}>{r.name}
                     {r.pickOnly ? (
                       <select style={inp} value={r.value} onChange={(e) => setSpecific(r.name, e.target.value)}>
                         <option value="">Blank</option>
@@ -377,9 +409,17 @@ export default function DeliverPage() {
                         {r.values.length > 0 && <datalist id={`spec-${i}`}>{r.values.slice(0, 200).map((v) => <option key={v} value={v} />)}</datalist>}
                       </>
                     )}
-                  </label>
+                  </label>}
                 </div>
               ))}
+              {blanks.length > 0 && (
+                <div style={warn}>
+                  <b>Still blank ({blanks.length}):</b> {blanks.join(", ")}
+                  <label style={{ display: "block", marginTop: 8 }}>
+                    <input type="checkbox" checked={blanksOk} onChange={(e) => setBlanksOk(e.target.checked)} /> I looked at every blank one, and they don&apos;t apply to this item.
+                  </label>
+                </div>
+              )}
               {missingAspects.length > 0 && <div style={warn}>Still missing: {missingAspects.map((a) => a.name).join(", ")}</div>}
               <h3>How it will look on eBay</h3>
               <div style={{ border: "1px solid #bbb", borderRadius: 10, padding: 16, background: "#fff" }}>
@@ -390,13 +430,13 @@ export default function DeliverPage() {
                 {listing.condition_notes && <p>Seller notes: {listing.condition_notes}</p>}
                 <h3>Item specifics</h3>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "6px 20px" }}>
-                  {rows.filter((r) => r.value).map((r) => <div key={r.name}><span style={{ color: "#666" }}>{r.name}:</span> {r.value}</div>)}
+                  {rows.filter((r) => r.value).map((r) => <div key={r.name}><span style={{ color: "#666" }}>{r.name}:</span> {r.value.split(" | ").join(", ")}</div>)}
                 </div>
                 <h3>Item description from the seller</h3>
                 <div dangerouslySetInnerHTML={{ __html: listing.description }} />
               </div>
               <div style={{ marginTop: 12 }}>
-                <button style={btn} onClick={stageEbay} disabled={ebayBusy || !ebayOpts || !ebaySel.locationKey}>Send to eBay (not live)</button>
+                <button style={btn} onClick={stageEbay} disabled={ebayBusy || !ebayOpts || !ebaySel.locationKey || (blanks.length > 0 && !blanksOk) || gaps.length > 0}>Send to eBay (not live)</button>
                 {staged && <button style={{ ...btn, background: "#b3261e" }} onClick={publishEbay} disabled={ebayBusy}>Publish on eBay now</button>}
               </div>
             </>
@@ -448,7 +488,7 @@ export default function DeliverPage() {
                     <button key={n.id} style={{ display: "block", margin: "4px 0", textAlign: "left", background: "none", border: "1px solid #ccc", borderRadius: 6, padding: 6, width: "100%", cursor: "pointer" }} onClick={() => { setEtsySel((s) => ({ ...s, taxonomyId: n.id })); setTaxSearch(n.path); }}>{n.path}</button>
                   ))}
                   <p><b>Title:</b> {pkg.etsy.title}<br /><b>Price:</b> ${String(num(pkg.etsy.price) ?? "?")} CAD<br /><b>Tags:</b> {(pkg.etsy.tags || []).join(", ")}</p>
-                  <button style={btn} onClick={draftEtsy} disabled={etsyBusy}>Create Etsy draft</button>
+                  <button style={btn} onClick={draftEtsy} disabled={etsyBusy || gaps.length > 0}>Create Etsy draft</button>
                 </div>
               )}
             </>
