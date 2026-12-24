@@ -14,6 +14,7 @@ export const EBAY_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 interface Connection {
   refreshToken: string;
   refreshExpiresAt: number; // epoch ms
+  listing?: boolean; // made with the Listing API permission (HAHM 2.2)
 }
 
 async function aesKey(): Promise<CryptoKey> {
@@ -73,7 +74,7 @@ export async function openConnection(
 // Build a Connection from a fresh token-exchange response.
 export function connectionFromToken(refreshToken: string, refreshExpiresIn?: number): Connection {
   const ttl = (refreshExpiresIn ?? 47304000) * 1000; // default ~18 months
-  return { refreshToken, refreshExpiresAt: Date.now() + ttl };
+  return { refreshToken, refreshExpiresAt: Date.now() + ttl, listing: true };
 }
 
 // Access tokens live ~2h. Minting one per publish means an extra eBay
@@ -89,7 +90,7 @@ export async function accessTokenFromCookie(
   if (!conn) return null;
   const cached = tokenCache.get(conn.refreshToken);
   if (cached && cached.expiresAt > Date.now()) return cached.token;
-  const token = await refreshAccessToken(conn.refreshToken);
+  const token = await refreshAccessToken(conn.refreshToken, conn.listing);
   if (tokenCache.size > 100) tokenCache.clear(); // bound memory
   tokenCache.set(conn.refreshToken, {
     token: token.access_token,

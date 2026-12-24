@@ -1127,10 +1127,11 @@ export async function uploadPhotos(
   };
 }
 
-export async function publishListing(
+// Every check HAHM makes before anything is sent, shared by both ways of listing.
+export async function checkedListing(
   accessToken: string,
   input: PublishInput,
-): Promise<PublishResult> {
+) {
   const sku = skuSchema.parse(input.sku);
   const listing = parseListing(input.listing);
   const shipping = shippingSchema.parse(input.shipping);
@@ -1194,6 +1195,15 @@ export async function publishListing(
     );
   const issues = validateAspects(aspects, meta);
   if (issues.length) throw new Error(issues.join("; "));
+  return { sku, listing, shipping, catId, price, photoUrls, aspects, condition, accepted };
+}
+
+export async function publishListing(
+  accessToken: string,
+  input: PublishInput,
+): Promise<PublishResult> {
+  const { sku, listing, shipping, catId, price, photoUrls, aspects, condition } =
+    await checkedListing(accessToken, input);
   const existing = await findPublishedOffer(accessToken, sku);
   if (existing)
     return {

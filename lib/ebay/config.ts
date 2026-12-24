@@ -38,6 +38,11 @@ export const EBAY_SCOPES = [
   "https://api.ebay.com/oauth/api_scope/sell.fulfillment",
 ].join(" ");
 
+// HAHM 2.2: eBay's newer Listing API needs its own permission. Connections made
+// before 2.2 don't have it, and asking for it while refreshing them would fail.
+export const EBAY_LISTING_SCOPES = `${EBAY_SCOPES} https://api.ebay.com/oauth/api_scope/sell.listing`;
+export const EBAY_GRAPHQL_URL = "https://graphqlapi.ebay.com/graphql";
+
 export interface EbayCreds {
   clientId: string;
   clientSecret: string;
