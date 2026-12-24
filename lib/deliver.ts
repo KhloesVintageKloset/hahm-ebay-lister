@@ -15,6 +15,8 @@ export interface DeliveryPackage {
   condition?: string;
   actualWeightKg?: number | null;
   packageWeightKg?: number | null;
+  // Box, Bubble Mailer, Cylindrical Mailer or Oversize, from the sheet.
+  packageType?: string;
   itemIn?: { h?: number | null; w?: number | null; d?: number | null };
   boxCm?: number[] | null;
   // From the inventory sheet: HS Code, Country of Origin and the Duty estimate.
@@ -192,6 +194,7 @@ export function missingFields(p: DeliveryPackage): { ebay: string[]; etsy: strin
   const e = p.ebay || {},
     t = p.etsy || {};
   const ebay: string[] = [];
+  if (!packageTypeOf(p)) ebay.push("How it will be mailed");
   if (!e.title) ebay.push("Title");
   if (!e.description) ebay.push("Description");
   if (!num(e.price)) ebay.push("Price");
@@ -217,10 +220,11 @@ export interface SpecificRow {
   value: string;
   group: "Required" | "Recommended" | "Optional" | "Extra";
   pickOnly: boolean;
+  multi: boolean;
   values: string[];
 }
 export function specificRows(
-  aspects: { name: string; required?: boolean; usage?: string; mode?: string; values?: string[] }[],
+  aspects: { name: string; required?: boolean; usage?: string; mode?: string; cardinality?: string; values?: string[] }[],
   specifics: Record<string, string> | undefined,
 ): SpecificRow[] {
   const have = specifics || {};
@@ -230,11 +234,12 @@ export function specificRows(
     value: have[a.name] || "",
     group: a.required ? "Required" : a.usage === "RECOMMENDED" ? "Recommended" : "Optional",
     pickOnly: a.mode === "SELECTION_ONLY" && !!a.values?.length,
+    multi: a.cardinality === "MULTI",
     values: a.values || [],
   }));
   const known = new Set(aspects.map((a) => a.name));
   for (const [name, value] of Object.entries(have))
-    if (!known.has(name)) rows.push({ name, value, group: "Extra", pickOnly: false, values: [] });
+    if (!known.has(name)) rows.push({ name, value, group: "Extra", pickOnly: false, multi: false, values: [] });
   return rows
     .map((r, i) => ({ r, i }))
     .sort((a, b) => order.indexOf(a.r.group) - order.indexOf(b.r.group) || a.i - b.i)
@@ -246,13 +251,13 @@ export function specificsForClaude(sku: string, category: string, rows: Specific
   const line = (r: SpecificRow) => {
     const picks = r.values.slice(0, 40).join(" | ");
     const more = r.values.length > 40 ? ` (first 40 of ${r.values.length})` : "";
-    return `${r.name} [${r.group}]: ${r.value || "BLANK"}${picks ? `  {${r.pickOnly ? "must pick one" : "suggestions"}: ${picks}${more}}` : ""}`;
+    return `${r.name} [${r.group}${r.multi ? ", can have several" : ""}]: ${r.value || "BLANK"}${picks ? `  {${r.pickOnly ? "must pick one" : "suggestions"}: ${picks}${more}}` : ""}`;
   };
   return [`eBay item specifics for ${sku}`, `Category: ${category}`, "", ...rows.map(line)].join("\n");
 }
 
-// eBay names the same box differently by category and country. Move a value to
-// the name this category uses, so it isn't left over as a duplicate.
+// eBay names the same box differently by category and country. Fill every
+// spelling this category uses, and drop the ones it doesn't.
 const SAME_BOX = [["Color", "Colour"], ["Country of Origin", "Country/Region of Manufacture"], ["Item Length", "Item Depth"]];
 export function useCategoryNames(
   aspects: { name: string }[],
@@ -260,11 +265,45 @@ export function useCategoryNames(
 ): Record<string, string> {
   const out = { ...(specifics || {}) };
   const names = new Set(aspects.map((a) => a.name));
-  for (const pair of SAME_BOX)
-    for (const [from, to] of [pair, [...pair].reverse()])
-      if (out[from] && !names.has(from) && names.has(to)) {
-        out[to] = out[to] || out[from];
-        delete out[from];
-      }
+  for (const pair of SAME_BOX) {
+    const value = pair.map((n) => out[n]).find(Boolean);
+    const used = pair.filter((n) => names.has(n));
+    if (!value || !used.length) continue;
+    for (const n of pair) {
+      if (used.includes(n)) out[n] = out[n] || value;
+      else delete out[n];
+    }
+  }
+  return out;
+}
+
+// HAHM 2.0: the specifics nobody has answered. Sending waits until each is
+// filled in or the seller says the blank ones don't apply.
+export const blankSpecifics = (rows: SpecificRow[]): string[] => rows.filter((r) => !r.value.trim()).map((r) => r.name);
+
+// Boxes that take several values keep them as "Animals | Abstract".
+export const MAX_VALUES = 5;
+export const valueList = (v: string): string[] => v.split(" | ").map((x) => x.trim()).filter(Boolean);
+export function addValue(current: string, add: string): string {
+  const list = valueList(current);
+  const v = add.replace(/\|/g, " ").trim();
+  if (!v || list.length >= MAX_VALUES || list.some((x) => x.toLowerCase() === v.toLowerCase())) return current;
+  return [...list, v].join(" | ");
+}
+export const removeValue = (current: string, drop: string): string => valueList(current).filter((x) => x !== drop).join(" | ");
+
+// How it gets mailed: the same choices as the sheet's Package Type column.
+export const PACKAGE_TYPES = ["Box", "Bubble Mailer", "Cylindrical Mailer", "Oversize"];
+export function packageTypeOf(p: DeliveryPackage): string {
+  const t = String(p.packageType || "").trim().toLowerCase();
+  return PACKAGE_TYPES.find((x) => x.toLowerCase() === t) || "";
+}
+// What is still unanswered about the parcel. Nothing is sent until it's empty.
+export function packagingGaps(p: DeliveryPackage): string[] {
+  const out: string[] = [];
+  if (!packageTypeOf(p)) out.push("how it will be mailed");
+  if (!num(p.packageWeightKg)) out.push("packed weight");
+  const b = p.boxCm || [];
+  if (b.length !== 3 || b.some((v) => !num(v))) out.push("packed size");
   return out;
 }

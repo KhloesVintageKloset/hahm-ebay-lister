@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conditionGrade, copyRows, ebayListingFrom, etsyPrices, ebayShippingFrom, etsySizeFrom, missingFields, parsePackage, parseSpecifics, specificRows, specificsForClaude, textToHtml, useCategoryNames } from "@/lib/deliver";
+import { conditionGrade, copyRows, ebayListingFrom, etsyPrices, ebayShippingFrom, etsySizeFrom, missingFields, parsePackage, parseSpecifics, specificRows, specificsForClaude, textToHtml, useCategoryNames, blankSpecifics, addValue, removeValue, packagingGaps } from "@/lib/deliver";
 import { cleanTags, whenMadeFrom } from "@/lib/etsy/client";
 
 const pkg = {
@@ -7,6 +7,7 @@ const pkg = {
   sku: "KVK202669",
   era: "1999 (1990s)",
   packageWeightKg: 1,
+  packageType: "Box",
   actualWeightKg: 0.136,
   itemIn: { h: 9.5, w: 7.5, d: 3 },
   boxCm: [35, 30, 18],
@@ -85,5 +86,24 @@ describe("HAHM 1.9: the whole listing is visible", () => {
   it("uses the category's own name for the same box", () => {
     expect(useCategoryNames([{ name: "Colour" }, { name: "Country of Origin" }], { Color: "Green", "Country/Region of Manufacture": "Italy" }))
       .toEqual({ Colour: "Green", "Country of Origin": "Italy" });
+  });
+});
+
+describe("HAHM 2.0: no accidental blanks", () => {
+  it("lists blanks and fills both country boxes", () => {
+    const aspects = [{ name: "Era" }, { name: "Country of Origin" }, { name: "Country/Region of Manufacture" }];
+    const v = useCategoryNames(aspects, { "Country/Region of Manufacture": "Italy" });
+    expect(v["Country of Origin"]).toBe("Italy");
+    expect(blankSpecifics(specificRows(aspects, v))).toEqual(["Era"]);
+  });
+  it("adds and removes several values without repeats", () => {
+    expect(addValue("Animals", "Abstract")).toBe("Animals | Abstract");
+    expect(addValue("Animals", "animals")).toBe("Animals");
+    expect(removeValue("Animals | Abstract", "Animals")).toBe("Abstract");
+  });
+  it("asks how it's packed until every part is answered", () => {
+    expect(packagingGaps({ hahm: 1, sku: "K" })).toEqual(["how it will be mailed", "packed weight", "packed size"]);
+    expect(packagingGaps({ hahm: 1, sku: "K", packageType: "box", packageWeightKg: 1, boxCm: [30, 20, 20] })).toEqual([]);
+    expect(packagingGaps({ hahm: 1, sku: "K", packageType: "Box", packageWeightKg: 1, boxCm: [30, 0, 20] })).toEqual(["packed size"]);
   });
 });
