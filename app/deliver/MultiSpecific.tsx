@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { addValue, MAX_VALUES, removeValue, valueList, type SpecificRow } from "@/lib/deliver";
+import { addValue, MAX_VALUES, removeValue, specificNote, valueList, type SpecificRow } from "@/lib/deliver";
 
 // A specific that takes several values (Theme: Animals and Abstract).
 export function MultiSpecific({ row, id, style, onChange }: { row: SpecificRow; id: string; style: React.CSSProperties; onChange: (v: string) => void }) {
@@ -10,7 +10,7 @@ export function MultiSpecific({ row, id, style, onChange }: { row: SpecificRow; 
   const add = (v: string) => { onChange(addValue(row.value, v)); setText(""); };
   return (
     <div>
-      <div style={{ fontWeight: 600, margin: "10px 0 4px" }}>{row.name} <span style={{ fontWeight: 400, color: "#666" }}>(you can add more than one)</span></div>
+      <div style={{ fontWeight: 600, margin: "10px 0 4px" }}>{row.name}{specificNote(row.name)} <span style={{ fontWeight: 400, color: "#666" }}>(you can add more than one)</span></div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: chosen.length ? 6 : 0 }}>
         {chosen.map((v) => (
           <span key={v} style={{ background: "#e6f4ef", border: "1px solid #8cc7b3", borderRadius: 99, padding: "4px 10px" }}>

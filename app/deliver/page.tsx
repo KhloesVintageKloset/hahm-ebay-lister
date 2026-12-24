@@ -22,6 +22,7 @@ import {
   packagingGaps,
   parsePackage,
   blankSpecifics,
+  specificNote,
   specificRows,
   specificsForClaude,
   useCategoryNames as categoryNames,
@@ -157,6 +158,16 @@ export default function DeliverPage() {
 
   const blanks = useMemo(() => blankSpecifics(rows), [rows]);
 
+  // Everything standing between this listing and the Send button, in page order.
+  const ebayWaiting: string[] = [];
+  if (!photos.length) ebayWaiting.push("add at least one photo");
+  if (gaps.length) ebayWaiting.push("finish the Packaging section");
+  if (!prep) ebayWaiting.push("click Check fields with eBay");
+  else if (blanks.length && !blanksOk) ebayWaiting.push("fill in the blank specifics, or tick that they don't apply");
+  if (prep && !listing?.ebay_condition) ebayWaiting.push("choose the condition");
+  if (!ebayOpts) ebayWaiting.push("click Load my eBay policies");
+  else if (!ebaySel.locationKey) ebayWaiting.push("save where you ship from");
+
   const missingAspects: AspectRow[] = useMemo(() => {
     if (!prep || !listing) return [];
     return (prep.aspects as AspectRow[]).filter((a) => a.required && !String(listing.item_specifics?.[a.name] || "").trim());
@@ -283,7 +294,7 @@ export default function DeliverPage() {
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: 16, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ marginBottom: 4 }}>HAHM 2.0: Send to eBay and Etsy</h1>
+      <h1 style={{ marginBottom: 4 }}>HAHM 2.1: Send to eBay and Etsy</h1>
       <p style={{ marginTop: 0, color: "#555" }}>For Khloe&apos;s Vintage Kloset. Your Lister writes the listings; HAHM just delivers them. No AI, no cost. Nothing goes live until you say so.</p>
 
       <section style={box}>
@@ -350,33 +361,12 @@ export default function DeliverPage() {
             <button style={btn2} onClick={loadEbayOptions}>Load my eBay policies</button>
             <button style={btn2} onClick={prepareEbay} disabled={ebayBusy}>Check fields with eBay</button>
           </div>
-          {ebayOpts && (
-            <div>
-              {([["fulfillmentPolicyId", "Shipping policy", ebayOpts.fulfillment], ["paymentPolicyId", "Payment policy", ebayOpts.payment], ["returnPolicyId", "Return policy", ebayOpts.returns], ["locationKey", "Ships from", ebayOpts.locations]] as const).map(([k, label, rows]) => (
-                <label key={k} style={lab}>{label}
-                  <select style={inp} value={(ebaySel as any)[k]} onChange={(e) => setEbaySel((s) => ({ ...s, [k]: e.target.value }))}>
-                    {rows.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                  </select>
-                </label>
-              ))}
-              {ebayOpts.locations.length === 0 && (
-                <div style={warn}>
-                  <p style={{ marginTop: 0 }}><b>One-time setup:</b> eBay doesn&apos;t know where you ship from yet. Type your postal code, then save it. You only do this once.</p>
-                  <label style={lab}>Your postal code<input style={inp} value={postal} onChange={(e) => setPostal(e.target.value)} placeholder="A1A 1A1" autoComplete="postal-code" /></label>
-                  <button style={{ ...btn, marginTop: 8 }} onClick={saveShipFrom} disabled={ebayBusy || !postal.trim()}>Save where I ship from</button>
-                </div>
-              )}
-            </div>
-          )}
+          {!staged && ebayMsg && <div style={ebayMsg.ok ? okc : warn}>{ebayMsg.text}</div>}
           <label style={lab}>Title ({listing.title.length}/80)<input style={inp} maxLength={80} value={listing.title} onChange={(e) => setListing({ ...listing, title: e.target.value })} /></label>
           <label style={lab}>Price (CAD)<input style={inp} value={String(listing.suggested_price ?? "")} onChange={(e) => setListing({ ...listing, suggested_price: e.target.value })} /></label>
-          {!prep && (
-            <>
-              <p style={lab}>Description</p>
-              <div style={{ border: "1px solid #bbb", borderRadius: 8, padding: "0 12px" }} dangerouslySetInnerHTML={{ __html: listing.description }} />
-              <p>Click <b>Check fields with eBay</b> to see the category, every item specific and the full preview.</p>
-            </>
-          )}
+          <p style={lab}>Description</p>
+          <div style={{ border: "1px solid #bbb", borderRadius: 8, padding: "0 12px" }} dangerouslySetInnerHTML={{ __html: listing.description }} />
+          {!prep && <p>Click <b>Check fields with eBay</b> above to see the category and every item specific here.</p>}
           {prep && (
             <>
               <p><b>Category:</b> {prep.categoryName}</p>
@@ -396,7 +386,7 @@ export default function DeliverPage() {
                   {r.group !== rows[i - 1]?.group && <h4 style={{ margin: "18px 0 0" }}>{r.group === "Extra" ? "Extra (not on eBay's list for this category)" : r.group}</h4>}
                   {r.multi ? (
                     <MultiSpecific row={r} id={`spec-${i}`} style={inp} onChange={(v) => setSpecific(r.name, v)} />
-                  ) : <label style={lab}>{r.name}
+                  ) : <label style={lab}>{r.name}{specificNote(r.name)}
                     {r.pickOnly ? (
                       <select style={inp} value={r.value} onChange={(e) => setSpecific(r.name, e.target.value)}>
                         <option value="">Blank</option>
@@ -414,33 +404,62 @@ export default function DeliverPage() {
               ))}
               {blanks.length > 0 && (
                 <div style={warn}>
-                  <b>Still blank ({blanks.length}):</b> {blanks.join(", ")}
+                  <b>Still blank ({blanks.length}):</b> {blanks.map((n) => n + specificNote(n)).join(", ")}
                   <label style={{ display: "block", marginTop: 8 }}>
                     <input type="checkbox" checked={blanksOk} onChange={(e) => setBlanksOk(e.target.checked)} /> I looked at every blank one, and they don&apos;t apply to this item.
                   </label>
                 </div>
               )}
               {missingAspects.length > 0 && <div style={warn}>Still missing: {missingAspects.map((a) => a.name).join(", ")}</div>}
-              <h3>How it will look on eBay</h3>
-              <div style={{ border: "1px solid #bbb", borderRadius: 10, padding: 16, background: "#fff" }}>
-                {photos[0] && <img src={photos[0].preview} alt="First photo" style={{ maxWidth: "100%", maxHeight: 320, borderRadius: 8 }} />}
-                <h2 style={{ margin: "8px 0" }}>{listing.title}</h2>
-                <p style={{ fontSize: 22, fontWeight: 700, margin: "4px 0" }}>C ${Number(num(listing.suggested_price) ?? 0).toFixed(2)}</p>
-                <p>Condition: <b>{prep.conditions.find((c: any) => c.value === listing.ebay_condition)?.label || "Not chosen yet"}</b></p>
-                {listing.condition_notes && <p>Seller notes: {listing.condition_notes}</p>}
-                <h3>Item specifics</h3>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "6px 20px" }}>
-                  {rows.filter((r) => r.value).map((r) => <div key={r.name}><span style={{ color: "#666" }}>{r.name}:</span> {r.value.split(" | ").join(", ")}</div>)}
-                </div>
-                <h3>Item description from the seller</h3>
-                <div dangerouslySetInnerHTML={{ __html: listing.description }} />
-              </div>
-              <div style={{ marginTop: 12 }}>
-                <button style={btn} onClick={stageEbay} disabled={ebayBusy || !ebayOpts || !ebaySel.locationKey || (blanks.length > 0 && !blanksOk) || gaps.length > 0}>Send to eBay (not live)</button>
-                {staged && <button style={{ ...btn, background: "#b3261e" }} onClick={publishEbay} disabled={ebayBusy}>Publish on eBay now</button>}
-              </div>
             </>
           )}
+          {prep && (
+            <details style={{ margin: "16px 0" }}>
+              <summary style={{ cursor: "pointer", fontWeight: 700 }}>See how it will look on eBay</summary>
+                <div style={{ border: "1px solid #bbb", borderRadius: 10, padding: 16, background: "#fff" }}>
+                  {photos[0] && <img src={photos[0].preview} alt="First photo" style={{ maxWidth: "100%", maxHeight: 320, borderRadius: 8 }} />}
+                  <h2 style={{ margin: "8px 0" }}>{listing.title}</h2>
+                  <p style={{ fontSize: 22, fontWeight: 700, margin: "4px 0" }}>C ${Number(num(listing.suggested_price) ?? 0).toFixed(2)}</p>
+                  <p>Condition: <b>{prep.conditions.find((c: any) => c.value === listing.ebay_condition)?.label || "Not chosen yet"}</b></p>
+                  {listing.condition_notes && <p>Seller notes: {listing.condition_notes}</p>}
+                  <h3>Item specifics</h3>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "6px 20px" }}>
+                    {rows.filter((r) => r.value).map((r) => <div key={r.name}><span style={{ color: "#666" }}>{r.name}:</span> {r.value.split(" | ").join(", ")}</div>)}
+                  </div>
+                  <h3>Item description from the seller</h3>
+                  <div dangerouslySetInnerHTML={{ __html: listing.description }} />
+                </div>
+            </details>
+          )}
+
+          <h3>Your eBay policies</h3>
+          {!ebayOpts && <p>Click <b>Load my eBay policies</b> at the top of this section to fill these in.</p>}
+          {ebayOpts && (
+            <div>
+              {([["fulfillmentPolicyId", "Shipping policy", ebayOpts.fulfillment], ["paymentPolicyId", "Payment policy", ebayOpts.payment], ["returnPolicyId", "Return policy", ebayOpts.returns], ["locationKey", "Ships from", ebayOpts.locations]] as const).map(([k, label, rows]) => (
+                <label key={k} style={lab}>{label}
+                  <select style={inp} value={(ebaySel as any)[k]} onChange={(e) => setEbaySel((s) => ({ ...s, [k]: e.target.value }))}>
+                    {rows.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  </select>
+                </label>
+              ))}
+              {ebayOpts.locations.length === 0 && (
+                <div style={warn}>
+                  <p style={{ marginTop: 0 }}><b>One-time setup:</b> eBay doesn&apos;t know where you ship from yet. Type your postal code, then save it. You only do this once.</p>
+                  <label style={lab}>Your postal code<input style={inp} value={postal} onChange={(e) => setPostal(e.target.value)} placeholder="A1A 1A1" autoComplete="postal-code" /></label>
+                  <button style={{ ...btn, marginTop: 8 }} onClick={saveShipFrom} disabled={ebayBusy || !postal.trim()}>Save where I ship from</button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <h3>Send it</h3>
+          {ebayWaiting.length > 0 && <div style={warn}><b>Before you can send:</b> {ebayWaiting.join("; ")}.</div>}
+          <p>This saves the listing to eBay but does not put it up for sale. It won&apos;t show in your eBay Drafts. You publish it from here.</p>
+              <div style={{ marginTop: 12 }}>
+                <button style={btn} onClick={stageEbay} disabled={ebayBusy || ebayWaiting.length > 0}>Send to eBay (not live)</button>
+                {staged && <button style={{ ...btn, background: "#b3261e" }} onClick={publishEbay} disabled={ebayBusy}>Publish on eBay now</button>}
+              </div>
           {ebayMsg && <div style={ebayMsg.ok ? okc : warn}>{ebayMsg.text}</div>}
         </section>
       )}
