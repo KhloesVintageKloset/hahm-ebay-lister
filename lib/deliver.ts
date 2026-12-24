@@ -307,3 +307,7 @@ export function packagingGaps(p: DeliveryPackage): string[] {
   if (b.length !== 3 || b.some((v) => !num(v))) out.push("packed size");
   return out;
 }
+
+// eBay names that are easy to misread.
+export const specificNote = (name: string): string =>
+  name === "Packaging" ? " (the item's own original box or wrapping, not your shipping box)" : "";
