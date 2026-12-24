@@ -29,10 +29,10 @@ export async function GET(req: NextRequest) {
   const expectedState = req.cookies.get(EBAY_STATE_COOKIE)?.value;
 
   if (!code) {
-    return NextResponse.redirect(appUrl(req, "/?ebay=error&msg=No+authorization+code"));
+    return NextResponse.redirect(appUrl(req, "/deliver?ebay=error&msg=No+authorization+code"));
   }
   if (!state || !expectedState || state !== expectedState) {
-    return NextResponse.redirect(appUrl(req, "/?ebay=error&msg=State+mismatch"));
+    return NextResponse.redirect(appUrl(req, "/deliver?ebay=error&msg=State+mismatch"));
   }
 
   try {
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
     const sealed = await sealConnection(
       connectionFromToken(token.refresh_token, token.refresh_token_expires_in)
     );
-    const res = NextResponse.redirect(appUrl(req, "/?ebay=connected"));
+    const res = NextResponse.redirect(appUrl(req, "/deliver?ebay=connected"));
     res.cookies.set(EBAY_COOKIE, sealed, {
       httpOnly: true,
       secure: true,
@@ -55,6 +55,6 @@ export async function GET(req: NextRequest) {
     return res;
   } catch (e) {
     const msg = encodeURIComponent((e as Error).message);
-    return NextResponse.redirect(appUrl(req, `/?ebay=error&msg=${msg}`));
+    return NextResponse.redirect(appUrl(req, `/deliver?ebay=error&msg=${msg}`));
   }
 }

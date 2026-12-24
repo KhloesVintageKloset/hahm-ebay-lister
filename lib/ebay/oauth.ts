@@ -5,6 +5,7 @@ import { boundedFetch } from "@/lib/network";
 import {
   EBAY_OAUTH_URL,
   EBAY_TOKEN_URL,
+  EBAY_LISTING_SCOPES,
   EBAY_SCOPES,
   basicAuthHeader,
   getEbayCreds,
@@ -28,7 +29,7 @@ export function buildAuthorizeUrl(state: string): string {
     client_id: creds.clientId,
     redirect_uri: creds.ruName,
     response_type: "code",
-    scope: EBAY_SCOPES,
+    scope: EBAY_LISTING_SCOPES,
     state,
   });
   return `${EBAY_OAUTH_URL}?${params.toString()}`;
@@ -104,11 +105,12 @@ export function exchangeCode(code: string): Promise<TokenResponse> {
 // Mint a fresh short-lived access token from a stored refresh token.
 export function refreshAccessToken(
   refreshToken: string,
+  listing = false,
 ): Promise<TokenResponse> {
   const creds = getEbayCreds();
   return postToken(creds, {
     grant_type: "refresh_token",
     refresh_token: refreshToken,
-    scope: EBAY_SCOPES,
+    scope: listing ? EBAY_LISTING_SCOPES : EBAY_SCOPES,
   });
 }

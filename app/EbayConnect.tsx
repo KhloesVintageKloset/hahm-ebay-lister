@@ -7,6 +7,7 @@ import { apiPost } from "@/lib/api-client";
 interface Status {
   configured: boolean;
   connected: boolean;
+  listing?: boolean;
 }
 
 export function EbayConnect() {
@@ -26,6 +27,13 @@ export function EbayConnect() {
       setStatus({ configured: false, connected: false });
     }
   }, []);
+
+  useEffect(() => {
+    // eBay's sign-in opens in another tab, so look again on coming back.
+    const again = () => void refresh();
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [refresh]);
 
   useEffect(() => {
     void refresh();
@@ -101,10 +109,18 @@ export function EbayConnect() {
   // still works fine without it).
   if (!status?.configured) return null;
 
+  // HAHM 2.2: older connections don't cover eBay's new listing system.
+  const upgrade = status.connected && status.listing === false;
+
   return (
-    <div className={`ebay-bar${status.connected ? " connected" : ""}`}>
+    <div className={`ebay-bar${status.connected && !upgrade ? " connected" : ""}`}>
       <span className="ebay-dot" aria-hidden="true" />
-      {status.connected ? (
+      {upgrade && (
+        <span className="ebay-label">
+          <strong>Reconnect eBay once</strong> so HAHM can schedule listings.
+        </span>
+      )}
+      {status.connected && !upgrade ? (
         <>
           <span className="ebay-label">eBay account connected</span>
           <button

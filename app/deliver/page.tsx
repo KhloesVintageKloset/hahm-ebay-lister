@@ -4,7 +4,7 @@
 // wrote and carries it to eBay (prepared, not live) and Etsy (as a draft).
 // No AI runs here, so nothing on this page costs anything.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiPost } from "@/lib/api-client";
 import { EbayConnect } from "../EbayConnect";
 import { MultiSpecific } from "./MultiSpecific";
@@ -63,7 +63,10 @@ export default function DeliverPage() {
   const [prep, setPrep] = useState<any>(null);
   const [ebayMsg, setEbayMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [ebayBusy, setEbayBusy] = useState(false);
-  const [staged, setStaged] = useState(false);
+  const [startAt, setStartAt] = useState("");
+  const [check, setCheck] = useState<{ fees: number; feesKnown: boolean; warnings: string[] } | null>(null);
+  const [scheduled, setScheduled] = useState<{ listingId: string; startAt: string; fees: number } | null>(null);
+  const uploaded = useRef<{ photos: Photo[]; urls: string[] } | null>(null);
   const [blanksOk, setBlanksOk] = useState(false);
   const [postal, setPostal] = useState("");
 
@@ -97,7 +100,7 @@ export default function DeliverPage() {
   const missing = useMemo(() => (pkg ? missingFields(pkg) : null), [pkg]);
 
   const load = () => {
-    setErr(""); setPrep(null); setStaged(false); setBlanksOk(false); setEbayMsg(null); setEtsyMsg(null); setCopied("");
+    setErr(""); setPrep(null); setCheck(null); setScheduled(null); setBlanksOk(false); setEbayMsg(null); setEtsyMsg(null); setCopied("");
     try {
       const p = parsePackage(pasted);
       setPkg(p);
@@ -173,41 +176,67 @@ export default function DeliverPage() {
     return (prep.aspects as AspectRow[]).filter((a) => a.required && !String(listing.item_specifics?.[a.name] || "").trim());
   }, [prep, listing]);
 
-  const stageEbay = async () => {
-    if (!pkg || !listing || !prep) return;
-    if (!photos.length) return setEbayMsg({ ok: false, text: "Add at least one photo first." });
-    if (missingAspects.length) return setEbayMsg({ ok: false, text: "Fill in: " + missingAspects.map((a) => a.name).join(", ") });
-    setEbayBusy(true); setEbayMsg({ ok: true, text: "Uploading photos to eBay..." });
+  // Two weeks out at 9 in the morning, in the format the date box uses.
+  useEffect(() => {
+    const d = new Date(Date.now() + 14 * 86400000);
+    const two = (n: number) => String(n).padStart(2, "0");
+    setStartAt(`${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T09:00`);
+  }, []);
+  // Any change means the last check no longer counts.
+  useEffect(() => setCheck(null), [listing, photos, pkg, ebaySel, startAt]);
+
+  const photoUrls = async (): Promise<string[]> => {
+    if (uploaded.current?.photos === photos) return uploaded.current.urls;
     const urls: string[] = [];
     let start = 0;
     for (const batch of chunkImagesForUpload(photos.map((p) => ({ mediaType: p.mediaType, data: p.data })))) {
-      const u = await post("/api/ebay/upload-photos", { sku: pkg.sku, images: batch, startIndex: start });
+      const u = await post("/api/ebay/upload-photos", { sku: pkg!.sku, images: batch, startIndex: start });
       start += batch.length;
-      if (!u.ok || !Array.isArray(u.urls)) { setEbayBusy(false); return setEbayMsg({ ok: false, text: u.error || "A photo didn't upload. Try again." }); }
+      if (!u.ok || !Array.isArray(u.urls)) throw new Error(u.error || "A photo didn't upload. Try again.");
       urls.push(...u.urls);
     }
-    setEbayMsg({ ok: true, text: "Preparing the listing on eBay (not live)..." });
-    const j = await post("/api/ebay/publish", {
-      sku: pkg.sku,
-      listing,
-      imageUrls: urls,
-      expectedPhotoCount: photos.length,
-      review: { categoryId: prep.categoryId, expiresAt: prep.expiresAt, signature: prep.signature },
-      shipping: { ...ebaySel, ...ebayShippingFrom(pkg) },
-      stageOnly: true,
-    });
-    setEbayBusy(false);
-    if (j.success) { setStaged(true); setEbayMsg({ ok: true, text: "Ready on eBay, but NOT live. Look it over here, then tap Publish on eBay when you're happy." }); }
-    else setEbayMsg({ ok: false, text: j.error || "eBay didn't accept it." });
+    uploaded.current = { photos, urls };
+    return urls;
   };
 
-  const publishEbay = async () => {
-    if (!pkg) return;
-    if (!window.confirm(`Publish ${pkg.sku} live on eBay now?`)) return;
+  const niceDate = (v: string) => new Date(v).toLocaleString("en-CA", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+  const sendEbay = async (mode: "check" | "schedule") => {
+    if (!pkg || !listing || !prep) return;
+    if (missingAspects.length) return setEbayMsg({ ok: false, text: "Fill in: " + missingAspects.map((a) => a.name).join(", ") });
+    if (mode === "schedule" && !window.confirm(`Schedule ${pkg.sku} on eBay for ${niceDate(startAt)}?\n\nIt goes live by itself then, unless you cancel it first. Make sure this item isn't already for sale on eBay.`)) return;
     setEbayBusy(true);
-    const j = await post("/api/ebay/publish-staged", { sku: pkg.sku });
+    try {
+      setEbayMsg({ ok: true, text: "Uploading photos to eBay..." });
+      const urls = await photoUrls();
+      setEbayMsg({ ok: true, text: mode === "check" ? "eBay is checking it. Nothing is being posted..." : "Scheduling it on eBay..." });
+      const j = await post("/api/ebay/listing", {
+        mode,
+        sku: pkg.sku,
+        listing,
+        imageUrls: urls,
+        expectedPhotoCount: photos.length,
+        review: { categoryId: prep.categoryId, expiresAt: prep.expiresAt, signature: prep.signature },
+        shipping: { ...ebaySel, ...ebayShippingFrom(pkg) },
+        parcel: { type: packageTypeOf(pkg), kg: Number(pkg.packageWeightKg), cm: (pkg.boxCm || []).map(Number) },
+        startAt: new Date(startAt).toISOString(),
+      });
+      if (!j.ok) setEbayMsg({ ok: false, text: (j.problems || [j.error || "eBay didn't accept it."]).join(" ") });
+      else if (mode === "check") { setCheck(j); setEbayMsg({ ok: true, text: "eBay says this listing is good. Nothing was posted." }); }
+      else { setScheduled(j); setEbayMsg({ ok: true, text: `Scheduled on eBay! It is NOT live yet. It starts ${niceDate(j.startAt)}.` }); }
+    } catch (e) {
+      setEbayMsg({ ok: false, text: (e as Error).message });
+    }
     setEbayBusy(false);
-    setEbayMsg(j.success ? { ok: true, text: `Live on eBay! Listing ${j.listingId || ""}` } : { ok: false, text: j.error || "Publishing didn't work." });
+  };
+
+  const cancelEbay = async () => {
+    if (!scheduled || !window.confirm("Cancel this scheduled eBay listing?")) return;
+    setEbayBusy(true);
+    const j = await post("/api/ebay/listing", { mode: "cancel", listingId: scheduled.listingId });
+    setEbayBusy(false);
+    if (j.ok) { setScheduled(null); setEbayMsg({ ok: true, text: "Cancelled. It won't go live." }); }
+    else setEbayMsg({ ok: false, text: "It's still scheduled. " + (j.problems || [j.error]).join(" ") + " You can cancel it on eBay instead, under your scheduled listings." });
   };
 
   // ── Etsy ──
@@ -294,8 +323,10 @@ export default function DeliverPage() {
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: 16, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ marginBottom: 4 }}>HAHM 2.1: Send to eBay and Etsy</h1>
+      <h1 style={{ marginBottom: 4 }}>HAHM 2.2: Send to eBay and Etsy</h1>
       <p style={{ marginTop: 0, color: "#555" }}>For Khloe&apos;s Vintage Kloset. Your Lister writes the listings; HAHM just delivers them. No AI, no cost. Nothing goes live until you say so.</p>
+
+      <EbayConnect />
 
       <section style={box}>
         <h2>1. Paste your listing</h2>
@@ -355,13 +386,12 @@ export default function DeliverPage() {
 
       {pkg && listing && (
         <section style={box}>
-          <h2>3. eBay (prepared, not live)</h2>
-          <EbayConnect />
+          <h2>3. eBay (scheduled)</h2>
           <div style={{ margin: "10px 0" }}>
             <button style={btn2} onClick={loadEbayOptions}>Load my eBay policies</button>
             <button style={btn2} onClick={prepareEbay} disabled={ebayBusy}>Check fields with eBay</button>
           </div>
-          {!staged && ebayMsg && <div style={ebayMsg.ok ? okc : warn}>{ebayMsg.text}</div>}
+          {!check && !scheduled && ebayMsg && <div style={ebayMsg.ok ? okc : warn}>{ebayMsg.text}</div>}
           <label style={lab}>Title ({listing.title.length}/80)<input style={inp} maxLength={80} value={listing.title} onChange={(e) => setListing({ ...listing, title: e.target.value })} /></label>
           <label style={lab}>Price (CAD)<input style={inp} value={String(listing.suggested_price ?? "")} onChange={(e) => setListing({ ...listing, suggested_price: e.target.value })} /></label>
           <p style={lab}>Description</p>
@@ -455,11 +485,30 @@ export default function DeliverPage() {
 
           <h3>Send it</h3>
           {ebayWaiting.length > 0 && <div style={warn}><b>Before you can send:</b> {ebayWaiting.join("; ")}.</div>}
-          <p>This saves the listing to eBay but does not put it up for sale. It won&apos;t show in your eBay Drafts. You publish it from here.</p>
-              <div style={{ marginTop: 12 }}>
-                <button style={btn} onClick={stageEbay} disabled={ebayBusy || ebayWaiting.length > 0}>Send to eBay (not live)</button>
-                {staged && <button style={{ ...btn, background: "#b3261e" }} onClick={publishEbay} disabled={ebayBusy}>Publish on eBay now</button>}
+          {!scheduled ? (
+            <>
+              <label style={lab}>When should it start? (up to 3 weeks from now)
+                <input style={inp} type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
+              </label>
+              <p>Until then buyers can&apos;t see it, so you have time to look it over on eBay. On that date it goes live by itself, unless you cancel it.</p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button style={btn} onClick={() => void sendEbay("check")} disabled={ebayBusy || ebayWaiting.length > 0}>1. Check it (posts nothing)</button>
+                <button style={{ ...btn, opacity: check ? 1 : 0.5 }} onClick={() => void sendEbay("schedule")} disabled={ebayBusy || !check || ebayWaiting.length > 0}>2. Schedule it on eBay</button>
               </div>
+              {check && (
+                <div style={okc}>
+                  <b>{check.feesKnown ? `eBay's fees to list this: C $${check.fees.toFixed(2)}` : "eBay didn't say what the listing fees are."}</b>
+                  {check.warnings.length > 0 && <div>eBay&apos;s notes: {check.warnings.join(" ")}</div>}
+                </div>
+              )}
+            </>
+          ) : (
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+              <a href="https://www.ebay.ca/sh/lst/scheduled" target="_blank" rel="noopener noreferrer">See my scheduled listings on eBay</a>
+              <span>Listing {scheduled.listingId}</span>
+              <button style={btn2} onClick={() => void cancelEbay()} disabled={ebayBusy}>Cancel this listing</button>
+            </div>
+          )}
           {ebayMsg && <div style={ebayMsg.ok ? okc : warn}>{ebayMsg.text}</div>}
         </section>
       )}
