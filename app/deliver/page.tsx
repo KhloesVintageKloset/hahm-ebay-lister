@@ -17,6 +17,9 @@ import {
   missingFields,
   num,
   parsePackage,
+  specificRows,
+  specificsForClaude,
+  useCategoryNames as categoryNames,
   type DeliveryPackage,
 } from "@/lib/deliver";
 import type { ListingResult } from "@/lib/types";
@@ -24,7 +27,7 @@ import type { ListingResult } from "@/lib/types";
 interface Opt { id: string; name: string }
 interface Tax { id: number; name: string; path: string }
 interface Photo { mediaType: string; data: string; preview: string }
-interface AspectRow { name: string; required: boolean; mode: string; values: string[] }
+interface AspectRow { name: string; required: boolean; usage?: string; mode: string; values: string[] }
 
 const box: React.CSSProperties = { border: "1px solid #ddd", borderRadius: 12, padding: 16, margin: "16px 0", background: "#fff" };
 const btn: React.CSSProperties = { padding: "10px 16px", borderRadius: 10, border: 0, background: "#1d6b5f", color: "#fff", fontWeight: 700, cursor: "pointer", marginRight: 8 };
@@ -135,13 +138,15 @@ export default function DeliverPage() {
     const j = await post("/api/ebay/prepare", { listing, enrich: false });
     setEbayBusy(false);
     if (!j.ok) return setEbayMsg({ ok: false, text: j.error || "eBay couldn't prepare this listing." });
-    setListing(j.listing);
+    setListing({ ...j.listing, item_specifics: categoryNames(j.preparation.aspects, j.listing.item_specifics) });
     setPrep(j.preparation);
     setEbayMsg(j.preparation.issues?.length ? { ok: false, text: "Fill in the missing item specifics below, then send it." } : { ok: true, text: `Category: ${j.preparation.categoryName}. Everything eBay requires is filled in.` });
   };
 
   const setSpecific = (name: string, value: string) =>
     setListing((l) => (l ? { ...l, item_specifics: { ...(l.item_specifics || {}), [name]: value } } : l));
+
+  const rows = useMemo(() => (prep && listing ? specificRows(prep.aspects as AspectRow[], listing.item_specifics) : []), [prep, listing]);
 
   const missingAspects: AspectRow[] = useMemo(() => {
     if (!prep || !listing) return [];
@@ -269,7 +274,7 @@ export default function DeliverPage() {
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: 16, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ marginBottom: 4 }}>HAHM 1.8: Send to eBay and Etsy</h1>
+      <h1 style={{ marginBottom: 4 }}>HAHM 1.9: Send to eBay and Etsy</h1>
       <p style={{ marginTop: 0, color: "#555" }}>For Khloe&apos;s Vintage Kloset. Your Lister writes the listings; HAHM just delivers them. No AI, no cost. Nothing goes live until you say so.</p>
 
       <section style={box}>
@@ -335,6 +340,13 @@ export default function DeliverPage() {
           )}
           <label style={lab}>Title ({listing.title.length}/80)<input style={inp} maxLength={80} value={listing.title} onChange={(e) => setListing({ ...listing, title: e.target.value })} /></label>
           <label style={lab}>Price (CAD)<input style={inp} value={String(listing.suggested_price ?? "")} onChange={(e) => setListing({ ...listing, suggested_price: e.target.value })} /></label>
+          {!prep && (
+            <>
+              <p style={lab}>Description</p>
+              <div style={{ border: "1px solid #bbb", borderRadius: 8, padding: "0 12px" }} dangerouslySetInnerHTML={{ __html: listing.description }} />
+              <p>Click <b>Check fields with eBay</b> to see the category, every item specific and the full preview.</p>
+            </>
+          )}
           {prep && (
             <>
               <p><b>Category:</b> {prep.categoryName}</p>
@@ -344,20 +356,45 @@ export default function DeliverPage() {
                   {prep.conditions.map((c: any) => <option key={c.value} value={c.value}>{c.label}</option>)}
                 </select>
               </label>
-              <h3>Item specifics</h3>
-              {(prep.aspects as AspectRow[]).filter((a) => a.required || listing.item_specifics?.[a.name]).map((a) => (
-                <label key={a.name} style={lab}>{a.name}{a.required ? " (required)" : ""}
-                  {a.mode === "SELECTION_ONLY" && a.values.length ? (
-                    <select style={inp} value={listing.item_specifics?.[a.name] || ""} onChange={(e) => setSpecific(a.name, e.target.value)}>
-                      <option value="">Choose...</option>
-                      {a.values.map((v) => <option key={v} value={v}>{v}</option>)}
-                    </select>
-                  ) : (
-                    <input style={inp} value={listing.item_specifics?.[a.name] || ""} onChange={(e) => setSpecific(a.name, e.target.value)} />
-                  )}
-                </label>
+              <h3>Item specifics ({rows.filter((r) => r.value).length} of {rows.length} filled in)</h3>
+              <p style={{ marginTop: 0 }}>This is every specific eBay offers for this category, blank ones too. Only fill in what is true for this item.</p>
+              <button style={btn2} onClick={async () => {
+                try { await navigator.clipboard.writeText(specificsForClaude(pkg.sku, prep.categoryName, rows)); setCopied("specifics"); } catch { setCopied(""); }
+              }}>{copied === "specifics" ? "Copied" : "Copy this list for Claude"}</button>
+              {rows.map((r, i) => (
+                <div key={r.name}>
+                  {r.group !== rows[i - 1]?.group && <h4 style={{ margin: "18px 0 0" }}>{r.group === "Extra" ? "Extra (not on eBay's list for this category)" : r.group}</h4>}
+                  <label style={lab}>{r.name}
+                    {r.pickOnly ? (
+                      <select style={inp} value={r.value} onChange={(e) => setSpecific(r.name, e.target.value)}>
+                        <option value="">Blank</option>
+                        {r.value && !r.values.includes(r.value) && <option value={r.value}>{r.value}</option>}
+                        {r.values.map((v) => <option key={v} value={v}>{v}</option>)}
+                      </select>
+                    ) : (
+                      <>
+                        <input style={inp} list={r.values.length ? `spec-${i}` : undefined} value={r.value} placeholder="Blank" onChange={(e) => setSpecific(r.name, e.target.value)} />
+                        {r.values.length > 0 && <datalist id={`spec-${i}`}>{r.values.slice(0, 200).map((v) => <option key={v} value={v} />)}</datalist>}
+                      </>
+                    )}
+                  </label>
+                </div>
               ))}
               {missingAspects.length > 0 && <div style={warn}>Still missing: {missingAspects.map((a) => a.name).join(", ")}</div>}
+              <h3>How it will look on eBay</h3>
+              <div style={{ border: "1px solid #bbb", borderRadius: 10, padding: 16, background: "#fff" }}>
+                {photos[0] && <img src={photos[0].preview} alt="First photo" style={{ maxWidth: "100%", maxHeight: 320, borderRadius: 8 }} />}
+                <h2 style={{ margin: "8px 0" }}>{listing.title}</h2>
+                <p style={{ fontSize: 22, fontWeight: 700, margin: "4px 0" }}>C ${Number(num(listing.suggested_price) ?? 0).toFixed(2)}</p>
+                <p>Condition: <b>{prep.conditions.find((c: any) => c.value === listing.ebay_condition)?.label || "Not chosen yet"}</b></p>
+                {listing.condition_notes && <p>Seller notes: {listing.condition_notes}</p>}
+                <h3>Item specifics</h3>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "6px 20px" }}>
+                  {rows.filter((r) => r.value).map((r) => <div key={r.name}><span style={{ color: "#666" }}>{r.name}:</span> {r.value}</div>)}
+                </div>
+                <h3>Item description from the seller</h3>
+                <div dangerouslySetInnerHTML={{ __html: listing.description }} />
+              </div>
               <div style={{ marginTop: 12 }}>
                 <button style={btn} onClick={stageEbay} disabled={ebayBusy || !ebayOpts || !ebaySel.locationKey}>Send to eBay (not live)</button>
                 {staged && <button style={{ ...btn, background: "#b3261e" }} onClick={publishEbay} disabled={ebayBusy}>Publish on eBay now</button>}
@@ -371,6 +408,16 @@ export default function DeliverPage() {
       {pkg?.etsy && (
         <section style={box}>
           <h2>4. Etsy (draft)</h2>
+          <details>
+            <summary style={{ cursor: "pointer", fontWeight: 700 }}>See the full Etsy listing</summary>
+            <div style={{ border: "1px solid #bbb", borderRadius: 10, padding: 16, marginTop: 8 }}>
+              <h3 style={{ marginTop: 0 }}>{pkg.etsy.title}</h3>
+              <p><b>Category:</b> {pkg.etsy.category}<br /><b>When made:</b> {pkg.etsy.whenMade}<br /><b>Materials:</b> {pkg.etsy.materials}<br />
+                {Object.entries(pkg.etsy.attributes || {}).map(([k, v]) => <span key={k}><b>{k}:</b> {Array.isArray(v) ? v.join(", ") : v}<br /></span>)}
+                <b>Tags:</b> {(pkg.etsy.tags || []).join(", ")}</p>
+              <div style={{ whiteSpace: "pre-wrap" }}>{pkg.etsy.description}</div>
+            </div>
+          </details>
           {etsyStatus && !etsyStatus.configured && <div style={warn}>Add ETSY_KEYSTRING and ETSY_SHARED_SECRET in Vercel, then redeploy.</div>}
           {etsyStatus?.configured && !etsyStatus.connected && <button style={btn} onClick={connectEtsy}>Connect my Etsy shop</button>}
           {etsyStatus?.connected && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conditionGrade, copyRows, ebayListingFrom, etsyPrices, ebayShippingFrom, etsySizeFrom, missingFields, parsePackage, parseSpecifics } from "@/lib/deliver";
+import { conditionGrade, copyRows, ebayListingFrom, etsyPrices, ebayShippingFrom, etsySizeFrom, missingFields, parsePackage, parseSpecifics, specificRows, specificsForClaude, textToHtml, useCategoryNames } from "@/lib/deliver";
 import { cleanTags, whenMadeFrom } from "@/lib/etsy/client";
 
 const pkg = {
@@ -57,5 +57,33 @@ describe("HAHM 1.2 delivery mapping", () => {
     const full = { ...pkg, hsCode: "7013.99.90.90", originCountry: "Italy", dutyEstimate: 7.61, etsy: { ...pkg.etsy, price: 42, usPrice: 52 } } as any;
     expect(copyRows(full).map((r) => r.copy)).toEqual(["42.00", "52.00", "42.00", "7.61", "7013.99.9090", "Italy"]);
     expect(copyRows(pkg as any).map((r) => r.copy)).toEqual(["29.00", "", "29.00", "", "", ""]);
+  });
+});
+
+describe("HAHM 1.9: the whole listing is visible", () => {
+  const aspects = [
+    { name: "Signed", required: false, usage: "OPTIONAL", mode: "SELECTION_ONLY", values: ["Yes", "No"] },
+    { name: "Color", required: false, usage: "RECOMMENDED", mode: "FREE_TEXT", values: ["Green"] },
+    { name: "Type", required: true, usage: "REQUIRED", mode: "FREE_TEXT", values: [] },
+  ];
+  it("keeps blank specifics, orders them, and never hides extras", () => {
+    const rows = specificRows(aspects, { Type: "Figurine", Odd: "Kept" });
+    expect(rows.map((r) => [r.name, r.value, r.group])).toEqual([
+      ["Type", "Figurine", "Required"],
+      ["Color", "", "Recommended"],
+      ["Signed", "", "Optional"],
+      ["Odd", "Kept", "Extra"],
+    ]);
+    const text = specificsForClaude("KVK1", "Art Glass", rows);
+    expect(text).toContain("Signed [Optional]: BLANK  {must pick one: Yes | No}");
+  });
+  it("makes the section headings bold and nothing else", () => {
+    const h = textToHtml("Item Condition\nLovely & clean.\n\nDescription of a swan");
+    expect(h).toContain("<b>Item Condition</b><br />Lovely &amp; clean.");
+    expect(h).toContain("<p>Description of a swan</p>");
+  });
+  it("uses the category's own name for the same box", () => {
+    expect(useCategoryNames([{ name: "Colour" }, { name: "Country of Origin" }], { Color: "Green", "Country/Region of Manufacture": "Italy" }))
+      .toEqual({ Colour: "Green", "Country of Origin": "Italy" });
   });
 });

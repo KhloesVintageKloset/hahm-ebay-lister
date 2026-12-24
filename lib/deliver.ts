@@ -122,12 +122,15 @@ export function conditionGrade(text: string | undefined): ListingResult["conditi
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+// The Lister's section headings, so they stand out on eBay.
+const HEADING = /^(Item Condition|Item Description|Condition|Description|Dimensions|Shipping (?:and|&amp;) Handling)(?=\n|$)/i;
+
 // Plain text with blank lines → simple HTML paragraphs eBay displays well.
 export function textToHtml(text: string): string {
   return String(text || "")
     .trim()
     .split(/\n\s*\n/)
-    .map((p) => `<p>${esc(p.trim()).replace(/\n/g, "<br />")}</p>`)
+    .map((p) => `<p>${esc(p.trim()).replace(HEADING, "<b>$1</b>").replace(/\n/g, "<br />")}</p>`)
     .join("\n");
 }
 
@@ -204,4 +207,64 @@ export function missingFields(p: DeliveryPackage): { ebay: string[]; etsy: strin
   if (!t.whenMade) etsy.push("When made");
   if (!num(p.packageWeightKg) && !num(p.actualWeightKg)) etsy.push("Weight");
   return { ebay, etsy };
+}
+
+// HAHM 1.9: every item specific eBay offers for the category, filled or blank,
+// so nothing is hidden. Required first, then recommended, then the rest; any
+// the Lister wrote that eBay doesn't list for this category go last.
+export interface SpecificRow {
+  name: string;
+  value: string;
+  group: "Required" | "Recommended" | "Optional" | "Extra";
+  pickOnly: boolean;
+  values: string[];
+}
+export function specificRows(
+  aspects: { name: string; required?: boolean; usage?: string; mode?: string; values?: string[] }[],
+  specifics: Record<string, string> | undefined,
+): SpecificRow[] {
+  const have = specifics || {};
+  const order = ["Required", "Recommended", "Optional", "Extra"];
+  const rows: SpecificRow[] = aspects.map((a) => ({
+    name: a.name,
+    value: have[a.name] || "",
+    group: a.required ? "Required" : a.usage === "RECOMMENDED" ? "Recommended" : "Optional",
+    pickOnly: a.mode === "SELECTION_ONLY" && !!a.values?.length,
+    values: a.values || [],
+  }));
+  const known = new Set(aspects.map((a) => a.name));
+  for (const [name, value] of Object.entries(have))
+    if (!known.has(name)) rows.push({ name, value, group: "Extra", pickOnly: false, values: [] });
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => order.indexOf(a.r.group) - order.indexOf(b.r.group) || a.i - b.i)
+    .map((x) => x.r);
+}
+
+// The same list as plain text, to paste into a chat so Claude can fill the gaps.
+export function specificsForClaude(sku: string, category: string, rows: SpecificRow[]): string {
+  const line = (r: SpecificRow) => {
+    const picks = r.values.slice(0, 40).join(" | ");
+    const more = r.values.length > 40 ? ` (first 40 of ${r.values.length})` : "";
+    return `${r.name} [${r.group}]: ${r.value || "BLANK"}${picks ? `  {${r.pickOnly ? "must pick one" : "suggestions"}: ${picks}${more}}` : ""}`;
+  };
+  return [`eBay item specifics for ${sku}`, `Category: ${category}`, "", ...rows.map(line)].join("\n");
+}
+
+// eBay names the same box differently by category and country. Move a value to
+// the name this category uses, so it isn't left over as a duplicate.
+const SAME_BOX = [["Color", "Colour"], ["Country of Origin", "Country/Region of Manufacture"], ["Item Length", "Item Depth"]];
+export function useCategoryNames(
+  aspects: { name: string }[],
+  specifics: Record<string, string> | undefined,
+): Record<string, string> {
+  const out = { ...(specifics || {}) };
+  const names = new Set(aspects.map((a) => a.name));
+  for (const pair of SAME_BOX)
+    for (const [from, to] of [pair, [...pair].reverse()])
+      if (out[from] && !names.has(from) && names.has(to)) {
+        out[to] = out[to] || out[from];
+        delete out[from];
+      }
+  return out;
 }
